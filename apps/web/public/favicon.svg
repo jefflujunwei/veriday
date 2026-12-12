@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
+  <defs>
+    <clipPath id="fav-clip">
+      <rect x="8" y="8" width="104" height="104" rx="18" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#fav-clip)">
+    <rect x="8" y="8" width="52" height="52" fill="#0F5642" />
+    <polygon points="8,60 60,8 60,60" fill="#083B2D" />
+    <rect x="60" y="8" width="52" height="52" fill="#1CC086" />
+    <polygon points="60,60 112,8 112,60" fill="#0E8B67" />
+    <path d="M8 60 A52 52 0 0 1 60 112 H8 Z" fill="#23CA88" />
+    <circle cx="86" cy="86" r="26" fill="#64EEB8" />
+    <path d="M27 43 H41.5 L57 74 L84 22 H99 L61.5 94 L61 112 H53.5 L53 94 Z" fill="#FFFFFF" />
+  </g>
+</svg>

@@ -1,8 +1,12 @@
-# 拾光 DayBook `v0.1.0`
+# 派序 veriday `v0.2.0`
 
-精简、本地优先（Local-first）、温暖轻手账风的个人日程、待办、交办跟进与周期管理工具，原生覆盖 **Windows 独立桌面端**、**Android 独立 APK（含桌面小组件）** 与 **私有轻量云同步服务端**。
+<p align="left">
+  <img src="./brand/logo/veriday-zh-horizontal-light.svg" alt="派序 veriday — 萌芽对勾矩阵" height="64" />
+</p>
 
-版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
+维瑞派（veripaic）生态个人效率应用——精简、本地优先（Local-first）、森系植物手账风的个人日程、待办、PARA 项目、交办跟进与周期管理工具，原生覆盖 **Windows 独立桌面端**、**Android 独立 APK（含桌面小组件）** 与 **私有轻量云同步服务端**。
+
+版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)，全套矢量 Logo 资产位于 [brand/logo/](./brand/logo/)。
 
 ---
 
@@ -11,10 +15,10 @@
 每次迭代准备发新版本时，运行一条命令即可同步更新全部 workspace、前端界面版本号与 Android `versionCode` / `versionName`：
 
 ```powershell
-npm run version:bump -- 0.2.0
+npm run version:bump -- 0.3.0
 git add -A
-git commit -m "chore: release v0.2.0"
-git tag v0.2.0
+git commit -m "chore: release v0.3.0"
+git tag v0.3.0
 git push origin main --tags
 ```
 
@@ -31,7 +35,7 @@ git push origin main --tags
   - 固定公历周期（每天 / 工作日[可选遵循中国法定节假日与调休] / 每周几 / 每月几号或月末 / 每年）
   - 弹性周期（完成后 N 天/周/月再次提醒）
   - **农历周期**（家人生日、传统节日、农历初一/十五，支持闰月策略与小月自动贴合）
-- **日历与轻复盘**：月历内置农历、二十四节气、法定节假日「休 / 班」标示；复盘页自带近半年温暖赤陶色完成热力图。
+- **日历与轻复盘**：月历内置农历、二十四节气、法定节假日「休 / 班」标示；复盘页自带近半年维瑞派四阶「光合绿」完成热力图。
 - **双通道 Local-first 同步**：离线秒开读写；结构化数据走 SQLite 增量同步（离线并发改备注自动双版本保留不丢字），图片/附件走 SHA-256 去重缓存与按需同步。
 - **外部机器人定时简报**：由私有服务端定时推送每日简报（逾期 / 今日 / 周期 / 交办待盯）到 **企业微信 / 飞书（支持签名校验）/ 通用 Webhook**。
 - **双端专属效率能力**：
@@ -43,12 +47,14 @@ git push origin main --tags
 ## 仓库结构
 
 ```text
+brand/logo       # 派序 veriday 萌芽对勾矩阵（Botanical Check-V）矢量 Logo 与主图资产
 packages/core    # 共享 TypeScript 核心（农历、节假日、周期推演、LWW 合并、日报与热力图）
 apps/server      # Node.js (node:sqlite) + Fastify 私有同步与定时推送服务端 + Dockerfile
-apps/web         # React + Tailwind 温暖轻手账风共享前端 UI
+apps/web         # React + Tailwind 森系植物手账风共享前端 UI
 apps/desktop     # Windows Electron 桌面客户端（SQLite + 托盘 + 全局速记 + electron-builder）
 apps/mobile      # Android Capacitor 工程 + 原生今日待办小组件
 .github/workflows/build-android.yml  # GitHub Actions 云端自动构建 APK
+.github/workflows/release.yml        # GitHub Release 自动产出 Windows .exe 与 Android .apk
 ```
 
 ---
@@ -99,7 +105,7 @@ docker compose up -d --build
 
 ### 4. 构建 Android APK（云端 / 本地双轨）
 
-- **方式 A（推荐，免装本地 Android SDK）**：将仓库推送到你的 GitHub（可设为私有仓库），进入 GitHub **Actions → Build Android APK** 手动或自动触发构建，完成后直接下载 `daybook-android-debug-apk` 安装到手机即可。
+- **方式 A（推荐，免装本地 Android SDK）**：将仓库推送到你的 GitHub，进入 GitHub **Actions → Build Android APK** 或 Releases 页面下载最新 `veriday-v*-android.apk` / `veriday-android-debug-apk` 安装到手机即可。
 - **方式 B（本机打包）**：本机安装 JDK 21 与 Android Command-line Tools，配置 `ANDROID_HOME` 后执行：
   ```powershell
   npm run build:core

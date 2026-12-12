@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { BrandMark } from '../components/BrandMark';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { useDayBook } from '../store/DayBookContext';
 
@@ -21,8 +22,8 @@ export const QuickAddPopupView: React.FC = () => {
       <div className="w-full space-y-2.5">
         <div className="flex items-center justify-between px-1">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
-            <Sparkles className="h-3.5 w-3.5" />
-            拾光速记 · 回车直存本地，Esc 关闭
+            <BrandMark className="h-4 w-4 shrink-0" />
+            派序速记 · 回车直存本地，Esc 关闭
           </div>
           <button
             type="button"

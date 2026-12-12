@@ -36,7 +36,7 @@
         <receiver
             android:name=".TodayWidgetProvider"
             android:exported="true"
-            android:label="拾光 · 今日待办">
+            android:label="派序 · 今日待办">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="app.daybook.local.ACTION_WIDGET_CHECK" />

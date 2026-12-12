@@ -208,7 +208,7 @@ export function buildDailyDigest(params: {
 
 export function formatDigestMarkdown(digest: DailyDigest): string {
   const lines: string[] = [];
-  lines.push(`**拾光 DayBook · 今日简报**`);
+  lines.push(`**派序 veriday · 今日简报**`);
   lines.push(`> ${digest.lunarSummary}`);
   lines.push('');
 

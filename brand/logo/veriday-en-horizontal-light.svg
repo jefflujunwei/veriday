@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 128" width="500" height="128" fill="none" role="img" aria-label="veriday | 派序 英文国际横版（浅色底）">
+  <title>veriday | 派序 — 英文国际横版（浅色底）</title>
+  <defs>
+    <clipPath id="vc-en-l">
+      <rect x="12" y="12" width="96" height="96" rx="14" />
+    </clipPath>
+  </defs>
+  <g transform="translate(8 4)" clip-path="url(#vc-en-l)">
+    <rect x="12" y="12" width="48" height="48" fill="#0F5642" />
+    <polygon points="12,60 60,12 60,60" fill="#083B2D" />
+    <rect x="60" y="12" width="48" height="48" fill="#1CC086" />
+    <polygon points="60,60 108,12 108,60" fill="#0E8B67" />
+    <path d="M12 60 A48 48 0 0 1 60 108 H12 Z" fill="#23CA88" />
+    <circle cx="84" cy="84" r="24" fill="#64EEB8" />
+    <path d="M29 44 H42.5 L57 73 L82 24 H96.5 L61.5 92 L61 108 H54 L53.5 92 Z" fill="#FFFFFF" />
+  </g>
+  <text x="144" y="80" fill="#0E221D" font-family="'Product Sans', 'Plus Jakarta Sans', 'Inter', 'Segoe UI', sans-serif" font-size="54" font-weight="500" letter-spacing="-0.8">veriday</text>
+  <line x1="340" y1="36" x2="340" y2="92" stroke="#B6CCC3" stroke-width="1.5" />
+  <text x="364" y="79" fill="#0E221D" font-family="'PingFang SC', 'Source Han Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="44" font-weight="500" letter-spacing="4">派序</text>
+</svg>

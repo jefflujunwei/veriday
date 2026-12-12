@@ -44,7 +44,7 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         );
         String payloadStr = prefs.getString(DayBookWidgetPlugin.KEY_WIDGET_PAYLOAD, "{}");
         String dateLabel = "今日手账";
-        String lunarLabel = "打开拾光同步最新日程";
+        String lunarLabel = "打开派序同步最新日程";
         int count = 0;
 
         try {
@@ -57,7 +57,7 @@ public class TodayWidgetProvider extends AppWidgetProvider {
             // Keep fallback header
         }
 
-        views.setTextViewText(R.id.widget_title, "拾光 · " + dateLabel);
+        views.setTextViewText(R.id.widget_title, "派序 · " + dateLabel);
         views.setTextViewText(R.id.widget_subtitle, lunarLabel + " · 待办 " + count + " 项");
 
         // Header tap opens main app

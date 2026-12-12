@@ -399,7 +399,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setIsDarkTheme(dark);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
       const metaTheme = document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) metaTheme.setAttribute('content', dark ? '#1C1916' : '#FAF7F2');
+      if (metaTheme) metaTheme.setAttribute('content', dark ? '#161A18' : '#FAF7F2');
     };
     apply();
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -1002,7 +1002,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       widgetItems.push({
         id: entry.itemId,
         title: entry.title,
-        tagColor: area?.color ?? '#C96A4B',
+        tagColor: area?.color ?? '#0E8B67',
         subtitle: parts.join(' · '),
         isRecurring: entry.isRecurring,
         isOverdue: entry.isOverdue,

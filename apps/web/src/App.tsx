@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Archive,
   BarChart3,
-  BookOpen,
   CalendarDays,
   Cloud,
   CloudOff,
@@ -21,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_ENGLISH_NAME, APP_NAME, APP_VERSION } from '@daybook/core';
+import { BrandMark } from './components/BrandMark';
 import { CardContextMenu } from './components/CardContextMenu';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -94,7 +94,7 @@ const MainShell: React.FC = () => {
     return (
       <div className="flex h-screen items-center justify-center paper-canvas">
         <div className="journal-card rounded-3xl px-6 py-4 text-sm text-[var(--ink-secondary)]">
-          正在翻开拾光手账...
+          正在翻开派序手账...
         </div>
       </div>
     );
@@ -173,11 +173,9 @@ const MainShell: React.FC = () => {
         <div className="space-y-4">
           {/* Brand */}
           <div className="flex items-center gap-2.5 px-1.5 pt-1">
-            <span className="flex h-8 w-8 items-center justify-center rounded-2xl bg-[var(--accent)] text-white shadow-xs">
-              <BookOpen className="h-4 w-4" />
-            </span>
+            <BrandMark className="h-9 w-9 shrink-0 drop-shadow-xs" />
             <div>
-              <div className="text-sm font-bold tracking-tight text-[var(--ink-primary)]">
+              <div className="text-[15px] font-bold tracking-tight text-[var(--ink-primary)]">
                 {APP_NAME}
               </div>
               <div className="text-[10.5px] font-medium text-[var(--ink-muted)]">
@@ -286,10 +284,9 @@ const MainShell: React.FC = () => {
         {/* Mobile Header */}
         <header className="flex md:hidden items-center justify-between border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/95 px-4 py-2.5 backdrop-blur-xs">
           <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-white">
-              <BookOpen className="h-4 w-4" />
-            </span>
+            <BrandMark className="h-7 w-7 shrink-0" />
             <span className="text-sm font-bold text-[var(--ink-primary)]">{APP_NAME}</span>
+            <span className="text-[11px] font-medium text-[var(--ink-muted)]">{APP_ENGLISH_NAME}</span>
           </div>
           <div className="flex items-center gap-2">
             {renderSyncBadge()}

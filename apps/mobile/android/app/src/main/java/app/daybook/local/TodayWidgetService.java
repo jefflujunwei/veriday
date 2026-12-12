@@ -58,7 +58,7 @@ public class TodayWidgetService extends RemoteViewsService {
                         row.id = it.optString("id", "");
                         row.title = it.optString("title", "");
                         row.subtitle = it.optString("subtitle", "");
-                        row.tagColor = it.optString("tagColor", "#C96A4B");
+                        row.tagColor = it.optString("tagColor", "#0E8B67");
                         row.occurrenceDate = it.optString("occurrenceDate", "");
                         row.isOverdue = it.optBoolean("isOverdue", false);
                         items.add(row);
@@ -100,7 +100,7 @@ public class TodayWidgetService extends RemoteViewsService {
             try {
                 rv.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor(item.tagColor));
             } catch (IllegalArgumentException ignored) {
-                rv.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#C96A4B"));
+                rv.setInt(R.id.widget_item_bar, "setBackgroundColor", Color.parseColor("#0E8B67"));
             }
 
             // Clicking the check circle checks off the item directly from the home screen

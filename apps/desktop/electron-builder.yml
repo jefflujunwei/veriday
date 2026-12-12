@@ -1,6 +1,6 @@
 appId: app.daybook.local
-productName: 拾光 DayBook
-copyright: Copyright © 2026 DayBook
+productName: 派序 veriday
+copyright: Copyright © 2026 Veripaic / veriday
 electronVersion: "35.7.5"
 npmRebuild: false
 directories:
@@ -12,6 +12,7 @@ extraResources:
   - from: ../web/dist
     to: web
 win:
+  icon: assets/icon.ico
   target:
     - target: nsis
       arch:
@@ -20,11 +21,11 @@ win:
       arch:
         - x64
 nsis:
-  artifactName: daybook-v${version}-win-x64-setup.${ext}
+  artifactName: veriday-v${version}-win-x64-setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 拾光 DayBook
+  shortcutName: 派序 veriday
 portable:
-  artifactName: daybook-v${version}-win-x64-portable.${ext}
+  artifactName: veriday-v${version}-win-x64-portable.${ext}

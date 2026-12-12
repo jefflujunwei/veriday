@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">拾光 DayBook</string>
-    <string name="title_activity_main">拾光 DayBook</string>
+    <string name="app_name">派序</string>
+    <string name="title_activity_main">派序 veriday</string>
     <string name="package_name">app.daybook.local</string>
     <string name="custom_url_scheme">app.daybook.local</string>
-    <string name="widget_today_description">在手机桌面直接展示拾光今日待办与交办事项，支持一键勾选</string>
+    <string name="widget_today_description">在手机桌面直接展示派序今日待办与交办事项，支持一键勾选</string>
 </resources>

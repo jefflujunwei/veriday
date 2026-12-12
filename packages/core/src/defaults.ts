@@ -1,9 +1,9 @@
 import type { AppSettings, Area, Status, WebhookSettings } from './types.js';
 
-export const APP_NAME = '拾光';
-export const APP_ENGLISH_NAME = 'DayBook';
-export const APP_DISPLAY_NAME = '拾光 DayBook';
-export const APP_VERSION = '0.1.0';
+export const APP_NAME = '派序';
+export const APP_ENGLISH_NAME = 'veriday';
+export const APP_DISPLAY_NAME = '派序 veriday';
+export const APP_VERSION = '0.2.0';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 

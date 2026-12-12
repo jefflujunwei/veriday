@@ -63,7 +63,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const [newAreaPresetIdx, setNewAreaPresetIdx] = useState(0);
   const [newStatusName, setNewStatusName] = useState('');
   const [newStatusGroup, setNewStatusGroup] = useState<StatusGroup>('active');
-  const [newStatusColor, setNewStatusColor] = useState<string>('#C96A4B');
+  const [newStatusColor, setNewStatusColor] = useState<string>('#0E8B67');
   const [backupNotice, setBackupNotice] = useState('');
   const importRef = useRef<HTMLInputElement | null>(null);
 
@@ -147,7 +147,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `daybook-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `veriday-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     setBackupNotice('已导出完整本地 JSON 备份');
@@ -572,8 +572,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 <div className="grid grid-cols-3 gap-2 text-xs">
                   {[
                     { id: 'system', label: '跟随系统' },
-                    { id: 'light', label: '温暖米白手账' },
-                    { id: 'dark', label: '护眼暖炭夜读' },
+                    { id: 'light', label: '森系米白手账' },
+                    { id: 'dark', label: '深林护眼夜读' },
                   ].map((opt) => (
                     <button
                       key={opt.id}

@@ -17,7 +17,7 @@
             android:id="@+id/widget_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="拾光 · 今日"
+            android:text="派序 · 今日"
             android:textColor="#2F2A25"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -27,7 +27,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="温暖轻手账"
+            android:text="森系个人轻手账"
             android:textColor="#7D7368"
             android:textSize="11sp" />
     </LinearLayout>

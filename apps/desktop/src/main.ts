@@ -11,7 +11,7 @@ import {
   screen,
 } from 'electron';
 import { DesktopLocalStore } from './db';
-import { buildWarmJournalPng } from './trayIcon';
+import { buildVeridayIconPng } from './trayIcon';
 
 let mainWindow: BrowserWindow | null = null;
 let quickAddWindow: BrowserWindow | null = null;
@@ -42,13 +42,13 @@ function loadRoute(win: BrowserWindow, hash = ''): void {
 }
 
 function createMainWindow(): BrowserWindow {
-  const icon = nativeImage.createFromBuffer(buildWarmJournalPng(64));
+  const icon = nativeImage.createFromBuffer(buildVeridayIconPng(64, 'tile'));
   const win = new BrowserWindow({
     width: 1180,
     height: 780,
     minWidth: 760,
     minHeight: 540,
-    title: '拾光 DayBook',
+    title: '派序 veriday',
     icon,
     backgroundColor: '#FAF7F2',
     autoHideMenuBar: true,
@@ -147,7 +147,7 @@ function registerQuickShortcut(accelerator: string): { ok: boolean; error?: stri
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const menu = Menu.buildFromTemplate([
-    { label: '打开 拾光 DayBook', click: () => showMainWindow() },
+    { label: '打开 派序 veriday', click: () => showMainWindow() },
     { label: `快速速记 (${currentShortcut})`, click: () => toggleQuickAddWindow() },
     { type: 'separator' },
     {
@@ -162,9 +162,9 @@ function rebuildTrayMenu(): void {
 }
 
 function setupTray(): void {
-  const icon = nativeImage.createFromBuffer(buildWarmJournalPng(32));
+  const icon = nativeImage.createFromBuffer(buildVeridayIconPng(32, 'emblem'));
   tray = new Tray(icon);
-  tray.setToolTip('拾光 DayBook · 本地轻手账');
+  tray.setToolTip('派序 veriday · 维瑞派个人轻手账');
   tray.on('click', () => {
     if (mainWindow && mainWindow.isVisible()) {
       mainWindow.focus();

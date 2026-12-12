@@ -37,10 +37,10 @@ export function buildWebhookPayload(channel: WebhookChannel, digest: DailyDigest
       card: {
         config: { wide_screen_mode: true },
         header: {
-          template: 'orange',
+          template: 'green',
           title: {
             tag: 'plain_text',
-            content: `拾光 DayBook · 今日简报 (${digest.dateStr})`,
+            content: `派序 veriday · 今日简报 (${digest.dateStr})`,
           },
         },
         elements: [
@@ -64,7 +64,7 @@ export function buildWebhookPayload(channel: WebhookChannel, digest: DailyDigest
   return {
     event: 'daybook.daily_digest',
     date: digest.dateStr,
-    title: `拾光 DayBook · 今日简报 (${digest.dateStr})`,
+    title: `派序 veriday · 今日简报 (${digest.dateStr})`,
     markdown,
     digest,
   };

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'app.daybook.local',
-  appName: '拾光 DayBook',
+  appName: '派序',
   webDir: '../web/dist',
   android: {
     allowMixedContent: true,

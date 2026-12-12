@@ -11,10 +11,10 @@ import { useDayBook } from '../store/DayBookContext';
 
 const LEVEL_STYLES: Record<HeatmapDay['level'], string> = {
   0: 'bg-[var(--bg-subtle)]',
-  1: 'bg-[#EED2C4] dark:bg-[#4F3228]',
-  2: 'bg-[#DFAA90] dark:bg-[#7A4432]',
-  3: 'bg-[#D38464] dark:bg-[#A85940]',
-  4: 'bg-[#C96A4B] dark:bg-[#DF8263]',
+  1: 'bg-[#D3F5E6] dark:bg-[#14392C]',
+  2: 'bg-[#64EEB8] dark:bg-[#195C44]',
+  3: 'bg-[#23CA88] dark:bg-[#1E8E64]',
+  4: 'bg-[#0E8B67] dark:bg-[#23CA88]',
 };
 
 export const ReviewView: React.FC = () => {
@@ -63,7 +63,7 @@ export const ReviewView: React.FC = () => {
       <div>
         <h1 className="text-xl font-bold text-[var(--ink-primary)]">轻复盘与打卡印记</h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          每一笔划掉的待办与周期打卡，都会沉淀成你看得见的温暖轨迹
+          每一笔划掉的待办与周期打卡，都会沉淀成你看得见的生长轨迹
         </p>
       </div>
 
@@ -110,7 +110,7 @@ export const ReviewView: React.FC = () => {
         </div>
       </div>
 
-      {/* Warm terracotta completion heatmap */}
+      {/* Veripaic photosynthesis green completion heatmap */}
       <section className="journal-card rounded-3xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
