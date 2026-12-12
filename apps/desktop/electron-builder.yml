@@ -1,6 +1,7 @@
 appId: app.daybook.local
 productName: 拾光 DayBook
 copyright: Copyright © 2026 DayBook
+electronVersion: "35.7.5"
 directories:
   output: release
 files:

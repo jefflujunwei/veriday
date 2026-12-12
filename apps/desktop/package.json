@@ -1,12 +1,14 @@
 {
   "name": "@daybook/desktop",
   "version": "0.1.0",
+  "description": "拾光 DayBook Windows 桌面客户端",
+  "author": "jefflujunwei",
   "private": true,
   "main": "./dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "npm run build && electron .",
-    "package": "npm run build && electron-builder --win --config electron-builder.yml",
+    "package": "npm run build && electron-builder --win --config electron-builder.yml --publish never",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
