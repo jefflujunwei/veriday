@@ -11,7 +11,9 @@ import {
   type FixedLunarRecurrence,
   type FixedSolarRecurrence,
   type LunarLeapStrategy,
+  type MonthlyRuleKind,
   type RecurrenceRule,
+  type RestDayShift,
 } from '@daybook/core';
 
 interface RecurrenceEditorProps {
@@ -123,7 +125,12 @@ export const RecurrenceEditor: React.FC<RecurrenceEditorProps> = ({
                   interval: value.interval || 1,
                 };
                 if (freq === 'weekly') next.byWeekday = [anchorLunar.weekday];
-                if (freq === 'monthly') next.dayOfMonth = anchorParsed.day;
+                if (freq === 'monthly') {
+                  next.monthlyKind = 'day_of_month';
+                  next.dayOfMonth = anchorParsed.day;
+                  next.useChineseWorkdays = true;
+                  next.shiftIfRestDay = 'none';
+                }
                 if (freq === 'yearly') {
                   next.monthOfYear = anchorParsed.month;
                   next.dayOfMonth = anchorParsed.day;
@@ -206,47 +213,344 @@ export const RecurrenceEditor: React.FC<RecurrenceEditorProps> = ({
             </div>
           )}
 
-          {value.freq === 'monthly' && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onChange({ ...value, dayOfMonth: anchorParsed.day })}
-                className={`rounded-xl px-2.5 py-1 ${
-                  value.dayOfMonth !== 'last'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'bg-[var(--bg-card)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                固定日期
-              </button>
-              {value.dayOfMonth !== 'last' && (
-                <input
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={typeof value.dayOfMonth === 'number' ? value.dayOfMonth : anchorParsed.day}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      dayOfMonth: Math.max(1, Math.min(31, Number(e.target.value) || 1)),
-                    })
-                  }
-                  className="w-14 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-center tabular-nums"
-                />
-              )}
-              <button
-                type="button"
-                onClick={() => onChange({ ...value, dayOfMonth: 'last' })}
-                className={`rounded-xl px-2.5 py-1 ${
-                  value.dayOfMonth === 'last'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'bg-[var(--bg-card)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                月末最后一天
-              </button>
-            </div>
-          )}
+          {value.freq === 'monthly' && (() => {
+            const monthlyKind: MonthlyRuleKind = value.monthlyKind ?? 'day_of_month';
+            const useCn = value.useChineseWorkdays !== false;
+            const shift: RestDayShift = value.shiftIfRestDay ?? 'none';
+            const rawNth = value.monthlyNth ?? 1;
+            const isReverse = rawNth < 0;
+            const absNth = Math.max(1, Math.abs(rawNth));
+            const monthlyWeekday = value.monthlyWeekday ?? anchorLunar.weekday;
+
+            const switchMonthlyKind = (kind: MonthlyRuleKind) => {
+              if (kind === 'day_of_month') {
+                onChange({
+                  ...value,
+                  monthlyKind: 'day_of_month',
+                  dayOfMonth: value.dayOfMonth ?? anchorParsed.day,
+                  useChineseWorkdays: useCn,
+                  shiftIfRestDay: shift,
+                });
+              } else if (kind === 'nth_workday') {
+                onChange({
+                  ...value,
+                  monthlyKind: 'nth_workday',
+                  monthlyNth: value.monthlyKind === 'nth_workday' ? rawNth : 1,
+                  useChineseWorkdays: useCn,
+                  shiftIfRestDay: 'none',
+                });
+              } else if (kind === 'nth_weekday') {
+                onChange({
+                  ...value,
+                  monthlyKind: 'nth_weekday',
+                  monthlyNth: value.monthlyKind === 'nth_weekday' ? rawNth : 1,
+                  monthlyWeekday,
+                  useChineseWorkdays: useCn,
+                  shiftIfRestDay: shift,
+                });
+              } else {
+                onChange({
+                  ...value,
+                  monthlyKind: 'nth_restday',
+                  monthlyNth: value.monthlyKind === 'nth_restday' ? rawNth : 1,
+                  useChineseWorkdays: useCn,
+                  shiftIfRestDay: 'none',
+                });
+              }
+            };
+
+            return (
+              <div className="space-y-2.5">
+                {/* 4 monthly positioning modes */}
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    { id: 'day_of_month', label: '固定日期' },
+                    { id: 'nth_workday', label: '按工作日' },
+                    { id: 'nth_weekday', label: '按星期几' },
+                    { id: 'nth_restday', label: '按休息日' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => switchMonthlyKind(opt.id as MonthlyRuleKind)}
+                      className={`rounded-xl py-1 text-[11px] font-medium transition ${
+                        monthlyKind === opt.id
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/35'
+                          : 'bg-[var(--bg-card)] text-[var(--ink-secondary)] border border-transparent hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Mode 1: Fixed day of month */}
+                {monthlyKind === 'day_of_month' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onChange({ ...value, monthlyKind: 'day_of_month', dayOfMonth: anchorParsed.day })}
+                        className={`rounded-xl px-2.5 py-1 ${
+                          value.dayOfMonth !== 'last'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                            : 'bg-[var(--bg-card)] text-[var(--ink-secondary)]'
+                        }`}
+                      >
+                        指定几号
+                      </button>
+                      {value.dayOfMonth !== 'last' && (
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            max={31}
+                            value={typeof value.dayOfMonth === 'number' ? value.dayOfMonth : anchorParsed.day}
+                            onChange={(e) =>
+                              onChange({
+                                ...value,
+                                monthlyKind: 'day_of_month',
+                                dayOfMonth: Math.max(1, Math.min(31, Number(e.target.value) || 1)),
+                              })
+                            }
+                            className="w-14 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-center tabular-nums"
+                          />
+                          <span className="text-[var(--ink-secondary)]">日</span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onChange({ ...value, monthlyKind: 'day_of_month', dayOfMonth: 'last' })}
+                        className={`rounded-xl px-2.5 py-1 ${
+                          value.dayOfMonth === 'last'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                            : 'bg-[var(--bg-card)] text-[var(--ink-secondary)]'
+                        }`}
+                      >
+                        月末最后一天
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[var(--ink-muted)]">遇休息日：</span>
+                      <select
+                        value={shift}
+                        onChange={(e) =>
+                          onChange({
+                            ...value,
+                            shiftIfRestDay: e.target.value as RestDayShift,
+                            useChineseWorkdays: useCn,
+                          })
+                        }
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                      >
+                        <option value="none">不调整</option>
+                        <option value="next_workday">顺延至下一工作日</option>
+                        <option value="prev_workday">提前至上一工作日</option>
+                      </select>
+                    </div>
+
+                    {shift !== 'none' && (
+                      <label className="flex items-center gap-2 text-[var(--ink-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useCn}
+                          onChange={(e) => onChange({ ...value, useChineseWorkdays: e.target.checked })}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>遵循中国法定节假日与调休上班</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {/* Mode 2: Nth / Last Workday */}
+                {monthlyKind === 'nth_workday' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={isReverse ? 'last' : 'first'}
+                        onChange={(e) => {
+                          const rev = e.target.value === 'last';
+                          onChange({ ...value, monthlyNth: rev ? -absNth : absNth });
+                        }}
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                      >
+                        <option value="first">正数第</option>
+                        <option value="last">倒数第</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={23}
+                        value={absNth}
+                        onChange={(e) => {
+                          const n = Math.max(1, Math.min(23, Number(e.target.value) || 1));
+                          onChange({ ...value, monthlyNth: isReverse ? -n : n });
+                        }}
+                        className="w-14 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-center text-[var(--ink-primary)] tabular-nums"
+                      />
+                      <span className="text-[var(--ink-secondary)]">个工作日</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      {[
+                        { label: '第 1 个工作日', val: 1 },
+                        { label: '第 3 个工作日', val: 3 },
+                        { label: '最后 1 个工作日', val: -1 },
+                        { label: '倒数第 2 个工作日', val: -2 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => onChange({ ...value, monthlyNth: preset.val })}
+                          className={`rounded-full px-2 py-0.5 transition ${
+                            rawNth === preset.val
+                              ? 'bg-[var(--accent)] text-white font-medium'
+                              : 'bg-[var(--bg-card)] text-[var(--ink-secondary)] border border-[var(--border-warm)] hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="flex items-center gap-2 text-[var(--ink-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useCn}
+                        onChange={(e) => onChange({ ...value, useChineseWorkdays: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>遵循中国法定节假日与调休上班</span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Mode 3: Nth / Last Weekday */}
+                {monthlyKind === 'nth_weekday' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={rawNth}
+                        onChange={(e) => onChange({ ...value, monthlyNth: Number(e.target.value) })}
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--ink-primary)]"
+                      >
+                        <option value={1}>第 1 个</option>
+                        <option value={2}>第 2 个</option>
+                        <option value={3}>第 3 个</option>
+                        <option value={4}>第 4 个</option>
+                        <option value={-1}>最后一个</option>
+                      </select>
+                      <select
+                        value={monthlyWeekday}
+                        onChange={(e) => onChange({ ...value, monthlyWeekday: Number(e.target.value) })}
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--ink-primary)]"
+                      >
+                        {WEEKDAYS.map((wd) => (
+                          <option key={wd.val} value={wd.val}>
+                            周{wd.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[var(--ink-muted)]">遇法定假日：</span>
+                      <select
+                        value={shift}
+                        onChange={(e) =>
+                          onChange({
+                            ...value,
+                            shiftIfRestDay: e.target.value as RestDayShift,
+                            useChineseWorkdays: useCn,
+                          })
+                        }
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                      >
+                        <option value="none">不调整</option>
+                        <option value="next_workday">顺延至下一工作日</option>
+                        <option value="prev_workday">提前至上一工作日</option>
+                      </select>
+                    </div>
+
+                    {shift !== 'none' && (
+                      <label className="flex items-center gap-2 text-[var(--ink-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useCn}
+                          onChange={(e) => onChange({ ...value, useChineseWorkdays: e.target.checked })}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>遵循中国法定节假日与调休上班</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {/* Mode 4: Nth / Last Rest Day */}
+                {monthlyKind === 'nth_restday' && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={isReverse ? 'last' : 'first'}
+                        onChange={(e) => {
+                          const rev = e.target.value === 'last';
+                          onChange({ ...value, monthlyNth: rev ? -absNth : absNth });
+                        }}
+                        className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                      >
+                        <option value="first">正数第</option>
+                        <option value="last">倒数第</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={15}
+                        value={absNth}
+                        onChange={(e) => {
+                          const n = Math.max(1, Math.min(15, Number(e.target.value) || 1));
+                          onChange({ ...value, monthlyNth: isReverse ? -n : n });
+                        }}
+                        className="w-14 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-center text-[var(--ink-primary)] tabular-nums"
+                      />
+                      <span className="text-[var(--ink-secondary)]">个休息日</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      {[
+                        { label: '第 1 个休息日', val: 1 },
+                        { label: '最后 1 个休息日', val: -1 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => onChange({ ...value, monthlyNth: preset.val })}
+                          className={`rounded-full px-2 py-0.5 transition ${
+                            rawNth === preset.val
+                              ? 'bg-[var(--accent)] text-white font-medium'
+                              : 'bg-[var(--bg-card)] text-[var(--ink-secondary)] border border-[var(--border-warm)] hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="flex items-center gap-2 text-[var(--ink-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useCn}
+                        onChange={(e) => onChange({ ...value, useChineseWorkdays: e.target.checked })}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>遵循中国法定节假日与调休（自动排除调休上班日）</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {value.freq === 'yearly' && (
             <div className="flex items-center gap-2">
@@ -390,9 +694,19 @@ export const RecurrenceEditor: React.FC<RecurrenceEditorProps> = ({
             return (
               <span
                 key={d}
-                className="rounded-full bg-[var(--bg-card)] border border-[var(--border-warm)] px-2 py-0.5 tabular-nums"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-warm)] px-2 py-0.5 tabular-nums"
               >
                 {formatChineseDate(d, true)} ({meta.lunarFullText.replace('农历', '')})
+                {meta.isAdjustedWorkday && (
+                  <span className="rounded bg-[var(--rose-soft)] px-1 text-[9.5px] font-semibold text-[var(--rose)]">
+                    调休班
+                  </span>
+                )}
+                {meta.isHolidayRest && (
+                  <span className="rounded bg-[var(--sage-soft)] px-1 text-[9.5px] font-semibold text-[var(--sage)]">
+                    休
+                  </span>
+                )}
               </span>
             );
           })}

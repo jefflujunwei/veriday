@@ -10,6 +10,7 @@ import {
 import {
   AREA_COLOR_PRESETS,
   diffDays,
+  getCurrentCycleCompletionLog,
   isItemDone,
   type ProjectStatus,
 } from '@daybook/core';
@@ -31,6 +32,7 @@ export const AreasProjectsView: React.FC = () => {
     archivedProjects,
     activeItems,
     activeStatuses,
+    completionLogs,
     getEffectiveArea,
     getAreaCardSurface,
     openNewItemDrawer,
@@ -74,12 +76,26 @@ export const AreasProjectsView: React.FC = () => {
         return true;
       })
       .sort((a, b) => {
-        const da = isItemDone(a, statusMap) ? 1 : 0;
-        const db = isItemDone(b, statusMap) ? 1 : 0;
+        const da = (
+          a.recurrence
+            ? Boolean(getCurrentCycleCompletionLog(a, completionLogs, today))
+            : isItemDone(a, statusMap)
+        )
+          ? 1
+          : 0;
+        const db = (
+          b.recurrence
+            ? Boolean(getCurrentCycleCompletionLog(b, completionLogs, today))
+            : isItemDone(b, statusMap)
+        )
+          ? 1
+          : 0;
         if (da !== db) return da - db;
-        return (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31');
+        return (a.dueDate ?? a.nextOccurrenceDate ?? '9999-12-31').localeCompare(
+          b.dueDate ?? b.nextOccurrenceDate ?? '9999-12-31',
+        );
       });
-  }, [activeItems, getEffectiveArea, selectedAreaId, selectedProjectId, statusMap]);
+  }, [activeItems, completionLogs, getEffectiveArea, selectedAreaId, selectedProjectId, statusMap, today]);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();

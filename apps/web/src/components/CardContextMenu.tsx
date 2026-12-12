@@ -8,7 +8,12 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-import { isItemDone, type Priority } from '@daybook/core';
+import {
+  STATUS_IDS,
+  getCurrentCycleCompletionLog,
+  isItemDone,
+  type Priority,
+} from '@daybook/core';
 import { useDayBook } from '../store/DayBookContext';
 
 const PRIORITY_OPTIONS: Array<{ val: Priority; label: string; color: string }> = [
@@ -20,14 +25,17 @@ const PRIORITY_OPTIONS: Array<{ val: Priority; label: string; color: string }> =
 
 export const CardContextMenu: React.FC = () => {
   const {
+    today,
     contextMenu,
     setContextMenu,
     activeStatuses,
     activeAreas,
     activeProjects,
+    completionLogs,
     openItemDrawer,
     updateItem,
     toggleItemComplete,
+    skipRecurringOccurrence,
     postponeItemToTomorrow,
     archiveItem,
     unarchiveItem,
@@ -58,7 +66,11 @@ export const CardContextMenu: React.FC = () => {
 
   const { item, occurrenceDate, x, y } = contextMenu;
   const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
-  const done = isItemDone(item, statusMap);
+  const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today, occurrenceDate);
+  const effectiveOcc =
+    occurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
+  const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
+  const displayedStatusId = item.recurrence && done ? STATUS_IDS.DONE : item.statusId;
 
   // Clamp coordinates so menu stays fully within viewport
   const menuW = 280;
@@ -71,6 +83,7 @@ export const CardContextMenu: React.FC = () => {
   return (
     <div
       ref={menuRef}
+      data-drawer-keep-open="true"
       style={{ left, top, width: menuW }}
       className="fixed z-[70] journal-float rounded-2xl p-2.5 text-xs space-y-2.5 select-none"
     >
@@ -80,7 +93,7 @@ export const CardContextMenu: React.FC = () => {
           type="button"
           onClick={() => {
             close();
-            openItemDrawer(item.id);
+            openItemDrawer(item.id, item.recurrence ? effectiveOcc : null, true);
           }}
           className="flex flex-col items-center gap-1 rounded-xl py-2 text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition"
         >
@@ -90,7 +103,7 @@ export const CardContextMenu: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            void toggleItemComplete(item, occurrenceDate);
+            void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined);
             close();
           }}
           className="flex flex-col items-center gap-1 rounded-xl py-2 text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] transition"
@@ -101,7 +114,7 @@ export const CardContextMenu: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            void postponeItemToTomorrow(item);
+            void postponeItemToTomorrow(item, item.recurrence ? effectiveOcc : undefined);
             close();
           }}
           className="flex flex-col items-center gap-1 rounded-xl py-2 text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition"
@@ -118,13 +131,22 @@ export const CardContextMenu: React.FC = () => {
         <div className="text-[11px] font-medium text-[var(--ink-muted)]">修改状态</div>
         <div className="flex flex-wrap gap-1">
           {activeStatuses.map((st) => {
-            const active = item.statusId === st.id;
+            const active = displayedStatusId === st.id;
             return (
               <button
                 key={st.id}
                 type="button"
                 onClick={() => {
-                  void updateItem(item.id, { statusId: st.id });
+                  if (item.recurrence) {
+                    if (st.groupType === 'done') {
+                      if (!done) void toggleItemComplete(item, effectiveOcc);
+                    } else {
+                      if (done) void toggleItemComplete(item, effectiveOcc);
+                      if (item.statusId !== st.id) void updateItem(item.id, { statusId: st.id });
+                    }
+                  } else {
+                    void updateItem(item.id, { statusId: st.id });
+                  }
                   close();
                 }}
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium transition"
@@ -242,42 +264,93 @@ export const CardContextMenu: React.FC = () => {
       <hr className="border-[var(--border-warm)]" />
 
       {/* Archive & Delete (both instantly undoable via Toast!) */}
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            if (item.archivedAt) {
-              void unarchiveItem(item.id);
-            } else {
-              void archiveItem(item.id);
-            }
-          }}
-          className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)]/75 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)] transition"
-        >
-          {item.archivedAt ? (
-            <>
-              <ArchiveRestore className="h-3.5 w-3.5" /> 取消归档
-            </>
-          ) : (
-            <>
-              <Archive className="h-3.5 w-3.5" /> 归档
-            </>
-          )}
-        </button>
+      {item.recurrence && occurrenceDate ? (
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                void skipRecurringOccurrence(item.id, effectiveOcc);
+              }}
+              className="flex items-center justify-center gap-1 rounded-xl bg-[var(--amber-soft)] py-2 font-medium text-[var(--amber)] hover:opacity-90 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              仅删本次
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                void deleteItem(item.id);
+              }}
+              className="flex items-center justify-center gap-1 rounded-xl bg-[var(--rose-soft)]/60 py-2 font-medium text-[var(--rose)] hover:bg-[var(--rose-soft)] transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              删除全周期
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              if (item.archivedAt) {
+                void unarchiveItem(item.id);
+              } else {
+                void archiveItem(item.id);
+              }
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)]/75 py-1.5 font-medium text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)] transition"
+          >
+            {item.archivedAt ? (
+              <>
+                <ArchiveRestore className="h-3.5 w-3.5" /> 取消归档
+              </>
+            ) : (
+              <>
+                <Archive className="h-3.5 w-3.5" /> 归档整条周期
+              </>
+            )}
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              if (item.archivedAt) {
+                void unarchiveItem(item.id);
+              } else {
+                void archiveItem(item.id);
+              }
+            }}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-subtle)]/75 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)] transition"
+          >
+            {item.archivedAt ? (
+              <>
+                <ArchiveRestore className="h-3.5 w-3.5" /> 取消归档
+              </>
+            ) : (
+              <>
+                <Archive className="h-3.5 w-3.5" /> 归档
+              </>
+            )}
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            void deleteItem(item.id);
-          }}
-          className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--rose-soft)]/60 py-2 font-medium text-[var(--rose)] hover:bg-[var(--rose-soft)] transition"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          删除
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              void deleteItem(item.id);
+            }}
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--rose-soft)]/60 py-2 font-medium text-[var(--rose)] hover:bg-[var(--rose-soft)] transition"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            删除
+          </button>
+        </div>
+      )}
     </div>
   );
 };

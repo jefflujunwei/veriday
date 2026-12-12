@@ -27,6 +27,7 @@ import {
   addDays,
   formatChineseDate,
   formatRecurrenceSummary,
+  getCurrentCycleCompletionLog,
   isItemDone,
   type Attachment,
   type Priority,
@@ -52,6 +53,7 @@ export const ItemDetailDrawer: React.FC = () => {
   const {
     today,
     selectedItemId,
+    selectedOccurrenceDate,
     isDraftOpen,
     closeItemDrawer,
     nonDeletedItems,
@@ -69,6 +71,8 @@ export const ItemDetailDrawer: React.FC = () => {
     unarchiveItem,
     deleteItem,
     toggleItemComplete,
+    moveRecurringOccurrence,
+    skipRecurringOccurrence,
     addSubtask,
     toggleSubtask,
     deleteSubtask,
@@ -88,6 +92,7 @@ export const ItemDetailDrawer: React.FC = () => {
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const drawerRef = useRef<HTMLElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -101,7 +106,7 @@ export const ItemDetailDrawer: React.FC = () => {
     }
   }, [item?.id]);
 
-  // Escape key closes side-peek smoothly (auto-saving or discarding blank draft)
+  // Escape key or clicking back anywhere on the main workspace auto-saves and closes the drawer
   useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
@@ -109,8 +114,20 @@ export const ItemDetailDrawer: React.FC = () => {
         void closeItemDrawer();
       }
     };
+    const onMouseDown = (e: MouseEvent) => {
+      if (lightboxUrl || e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (drawerRef.current?.contains(target)) return;
+      if (target.closest?.('[data-drawer-keep-open="true"]')) return;
+      void closeItemDrawer();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
   }, [item, lightboxUrl, closeItemDrawer]);
 
   const itemAttachments = item
@@ -136,7 +153,16 @@ export const ItemDetailDrawer: React.FC = () => {
   if (!item) return null;
 
   const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
-  const done = isItemDone(item, statusMap);
+  const doneLog = getCurrentCycleCompletionLog(
+    item,
+    completionLogs,
+    today,
+    selectedOccurrenceDate,
+  );
+  const effectiveOcc =
+    selectedOccurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
+  const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
+  const displayedStatusId = item.recurrence && done ? STATUS_IDS.DONE : item.statusId;
   const effectiveArea = getEffectiveArea(item);
   const areaSurface = getAreaCardSurface(effectiveArea);
 
@@ -200,6 +226,7 @@ export const ItemDetailDrawer: React.FC = () => {
       />
 
       <aside
+        ref={drawerRef}
         onPaste={handlePaste}
         className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[490px] flex-col border-l border-[var(--border-warm)] bg-[var(--bg-card)] shadow-2xl lg:relative lg:z-20 lg:w-[440px] xl:w-[490px] lg:shrink-0 lg:shadow-[-8px_0_24px_rgba(64,48,32,0.06)]"
       >
@@ -222,15 +249,17 @@ export const ItemDetailDrawer: React.FC = () => {
             </button>
             <span className="text-xs text-[var(--ink-muted)]">
               {isDraftOpen && !item.title.trim()
-                ? '输入名称即自动保存 · 留空关闭将自动丢弃'
-                : '实时自动保存'}
+                ? '输入即自动保存 · 返回主界面自动丢弃空白'
+                : '实时自动保存 · 点主界面自动收起'}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void toggleItemComplete(item)}
+              onClick={() =>
+                void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined)
+              }
               className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
                 done
                   ? 'bg-[var(--sage)] text-white'
@@ -288,6 +317,42 @@ export const ItemDetailDrawer: React.FC = () => {
             }`}
           />
 
+          {/* Single-occurrence quick actions when opened from a specific recurring calendar date */}
+          {item.recurrence && selectedOccurrenceDate && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-subtle)]/55 px-3 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)] tabular-nums">
+                <Repeat className="h-3.5 w-3.5 text-[var(--sage)]" />
+                本次日程：{formatChineseDate(selectedOccurrenceDate)}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <label className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                  <span>仅改本次：</span>
+                  <input
+                    type="date"
+                    value={selectedOccurrenceDate}
+                    onChange={(e) => {
+                      if (e.target.value && e.target.value !== selectedOccurrenceDate) {
+                        void moveRecurringOccurrence(
+                          item.id,
+                          selectedOccurrenceDate,
+                          e.target.value,
+                        );
+                      }
+                    }}
+                    className="rounded-lg border border-[var(--border-warm)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void skipRecurringOccurrence(item.id, selectedOccurrenceDate)}
+                  className="rounded-lg bg-[var(--rose-soft)]/80 px-2 py-1 text-[11px] font-medium text-[var(--rose)] hover:bg-[var(--rose-soft)] transition"
+                >
+                  仅删本次
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Compact Notion-style Property Table */}
           <div className="space-y-3 text-xs border-b border-[var(--border-warm)] pb-5">
             {/* Status */}
@@ -295,12 +360,23 @@ export const ItemDetailDrawer: React.FC = () => {
               <span className="pt-1 text-[var(--ink-muted)]">状态 Status</span>
               <div className="flex flex-wrap gap-1.5">
                 {activeStatuses.map((st) => {
-                  const selected = item.statusId === st.id;
+                  const selected = displayedStatusId === st.id;
                   return (
                     <button
                       key={st.id}
                       type="button"
-                      onClick={() => void updateItem(item.id, { statusId: st.id })}
+                      onClick={() => {
+                        if (item.recurrence) {
+                          if (st.groupType === 'done') {
+                            if (!done) void toggleItemComplete(item, effectiveOcc);
+                          } else {
+                            if (done) void toggleItemComplete(item, effectiveOcc);
+                            if (item.statusId !== st.id) void updateItem(item.id, { statusId: st.id });
+                          }
+                        } else {
+                          void updateItem(item.id, { statusId: st.id });
+                        }
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition"
                       style={
                         selected

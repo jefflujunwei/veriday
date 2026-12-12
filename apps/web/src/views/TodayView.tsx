@@ -15,6 +15,8 @@ import {
   formatChineseDate,
   getCalendarDayMeta,
   isItemDone,
+  isoToLocalDateStr,
+  type Item,
 } from '@daybook/core';
 import { ItemRow } from '../components/ItemRow';
 import { QuickAddBar } from '../components/QuickAddBar';
@@ -38,7 +40,7 @@ export const TodayView: React.FC = () => {
     completionLogs,
     postponeItemsBatchToTomorrow,
   } = useDayBook();
-  const [showDone, setShowDone] = useState(false);
+  const [showDone, setShowDone] = useState(true);
 
   const meta = useMemo(() => getCalendarDayMeta(today), [today]);
 
@@ -58,19 +60,38 @@ export const TodayView: React.FC = () => {
   const itemMap = useMemo(() => new Map(activeItems.map((i) => [i.id, i])), [activeItems]);
   const statusMap = useMemo(() => new Map(activeStatuses.map((s) => [s.id, s])), [activeStatuses]);
 
-  const doneTodayItems = useMemo(() => {
-    const recurringDoneIds = new Set(
-      completionLogs
-        .filter((l) => !l.deletedAt && l.occurrenceDate === today)
-        .map((l) => l.itemId),
-    );
-    return activeItems.filter((it) => {
-      if (it.recurrence) return recurringDoneIds.has(it.id);
-      return isItemDone(it, statusMap) && it.completedAt?.slice(0, 10) === today;
-    });
+  const doneTodayEntries = useMemo(() => {
+    const recurringOccByItem = new Map<string, string>();
+    for (const l of completionLogs) {
+      if (l.deletedAt) continue;
+      if (l.occurrenceDate === today || isoToLocalDateStr(l.completedAt) === today) {
+        const prev = recurringOccByItem.get(l.itemId);
+        if (!prev || l.occurrenceDate > prev) {
+          recurringOccByItem.set(l.itemId, l.occurrenceDate);
+        }
+      }
+    }
+    const entries: Array<{ item: Item; occurrenceDate?: string }> = [];
+    for (const it of activeItems) {
+      if (it.recurrence) {
+        const occ = recurringOccByItem.get(it.id);
+        if (occ) entries.push({ item: it, occurrenceDate: occ });
+      } else if (isItemDone(it, statusMap) && isoToLocalDateStr(it.completedAt) === today) {
+        entries.push({ item: it });
+      }
+    }
+    return entries;
   }, [activeItems, completionLogs, statusMap, today]);
 
-  const overdueItems = digest.overdue.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const overdueEntries = digest.overdue
+    .map((e) => {
+      const item = itemMap.get(e.itemId);
+      return item
+        ? { item, occurrenceDate: e.isRecurring ? (e.dueDate ?? undefined) : undefined }
+        : null;
+    })
+    .filter((x): x is { item: Item; occurrenceDate: string | undefined } => x !== null);
+  const overdueItems = overdueEntries.map((e) => e.item);
   const todayDueItems = digest.todayDue.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
   const todayRecurItems = digest.todayRecurring.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
   const delegatedItems = digest.delegatedActive
@@ -136,7 +157,7 @@ export const TodayView: React.FC = () => {
               <div className="text-[11px] text-[var(--ink-muted)]">交办待盯</div>
             </div>
             <div className="rounded-2xl bg-[var(--bg-subtle)]/75 px-3.5 py-2">
-              <div className="text-lg font-bold text-[var(--sage)]">{doneTodayItems.length}</div>
+              <div className="text-lg font-bold text-[var(--sage)]">{doneTodayEntries.length}</div>
               <div className="text-[11px] text-[var(--ink-muted)]">今日已完成</div>
             </div>
           </div>
@@ -171,8 +192,8 @@ export const TodayView: React.FC = () => {
             逾期未完成 ({overdueItems.length})
           </h2>
           <div className="space-y-2">
-            {overdueItems.map((it) => (
-              <ItemRow key={it.id} item={it} showPostpone />
+            {overdueEntries.map(({ item, occurrenceDate }) => (
+              <ItemRow key={item.id} item={item} occurrenceDate={occurrenceDate} showPostpone />
             ))}
           </div>
         </section>
@@ -228,7 +249,7 @@ export const TodayView: React.FC = () => {
       )}
 
       {/* Completed today */}
-      {doneTodayItems.length > 0 && (
+      {doneTodayEntries.length > 0 && (
         <section className="space-y-2">
           <button
             type="button"
@@ -237,12 +258,17 @@ export const TodayView: React.FC = () => {
           >
             {showDone ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
             <CheckCircle2 className="h-3.5 w-3.5" />
-            今日已完成 ({doneTodayItems.length})
+            今日已完成 ({doneTodayEntries.length})
           </button>
           {showDone && (
             <div className="space-y-2">
-              {doneTodayItems.map((it) => (
-                <ItemRow key={`done_${it.id}`} item={it} occurrenceDate={today} compact />
+              {doneTodayEntries.map(({ item, occurrenceDate }) => (
+                <ItemRow
+                  key={`done_${item.id}`}
+                  item={item}
+                  occurrenceDate={occurrenceDate}
+                  compact
+                />
               ))}
             </div>
           )}

@@ -11,10 +11,10 @@ import { useDayBook } from '../store/DayBookContext';
 
 const LEVEL_STYLES: Record<HeatmapDay['level'], string> = {
   0: 'bg-[var(--bg-subtle)]',
-  1: 'bg-[#D3F5E6] dark:bg-[#14392C]',
-  2: 'bg-[#64EEB8] dark:bg-[#195C44]',
-  3: 'bg-[#23CA88] dark:bg-[#1E8E64]',
-  4: 'bg-[#0E8B67] dark:bg-[#23CA88]',
+  1: 'bg-[var(--heat-1)]',
+  2: 'bg-[var(--heat-2)]',
+  3: 'bg-[var(--heat-3)]',
+  4: 'bg-[var(--heat-4)]',
 };
 
 export const ReviewView: React.FC = () => {
@@ -61,7 +61,7 @@ export const ReviewView: React.FC = () => {
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-20 md:pb-8">
       <div>
-        <h1 className="text-xl font-bold text-[var(--ink-primary)]">轻复盘与打卡印记</h1>
+        <h1 className="text-xl font-bold text-[var(--ink-primary)]">复盘印记</h1>
         <p className="text-xs text-[var(--ink-muted)]">
           每一笔划掉的待办与周期打卡，都会沉淀成你看得见的生长轨迹
         </p>

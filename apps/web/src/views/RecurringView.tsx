@@ -4,6 +4,7 @@ import {
   formatChineseDate,
   formatRecurrenceSummary,
   getCalendarDayMeta,
+  getCurrentCycleCompletionLog,
   type RecurrenceRule,
 } from '@daybook/core';
 import { useDayBook } from '../store/DayBookContext';
@@ -127,7 +128,9 @@ export const RecurringView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {recurringItems.map((item) => {
             const logs = completionLogs.filter((l) => !l.deletedAt && l.itemId === item.id);
-            const checkedToday = logs.some((l) => l.occurrenceDate === today);
+            const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today);
+            const checkedCurrent = Boolean(doneLog);
+            const effectiveOcc = doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
             const nextDate = item.nextOccurrenceDate;
             const nextMeta = nextDate ? getCalendarDayMeta(nextDate) : null;
             const area = getEffectiveArea(item);
@@ -136,16 +139,18 @@ export const RecurringView: React.FC = () => {
             return (
               <div
                 key={item.id}
-                onClick={() => openItemDrawer(item.id)}
+                onClick={() => openItemDrawer(item.id, effectiveOcc)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setContextMenu({ item, occurrenceDate: today, x: e.clientX, y: e.clientY });
+                  setContextMenu({ item, occurrenceDate: effectiveOcc, x: e.clientX, y: e.clientY });
                 }}
                 style={{ backgroundColor: surface.bg, borderColor: surface.border }}
-                className="rounded-3xl border p-4 space-y-3 cursor-pointer hover:shadow-sm transition"
+                className={`rounded-3xl border p-4 space-y-3 cursor-pointer hover:shadow-sm transition ${
+                  checkedCurrent ? 'opacity-70' : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-card)]/85 px-2.5 py-0.5 text-[11px] font-medium"
@@ -167,7 +172,14 @@ export const RecurringView: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-2 text-sm font-semibold text-[var(--ink-primary)] leading-snug">
+                    <h3
+                      title={item.title || '未命名周期'}
+                      className={`mt-2 truncate text-sm font-semibold leading-snug ${
+                        checkedCurrent
+                          ? 'line-through text-[var(--ink-muted)]'
+                          : 'text-[var(--ink-primary)]'
+                      }`}
+                    >
                       {item.title || '未命名周期'}
                     </h3>
                   </div>
@@ -176,16 +188,16 @@ export const RecurringView: React.FC = () => {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void toggleItemComplete(item, today);
+                      void toggleItemComplete(item, effectiveOcc);
                     }}
                     className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                      checkedToday
+                      checkedCurrent
                         ? 'bg-[var(--sage)] text-white'
                         : 'bg-[var(--bg-card)]/90 text-[var(--ink-primary)] hover:bg-[var(--accent)] hover:text-white'
                     }`}
                   >
                     <Check className="h-3.5 w-3.5" />
-                    {checkedToday ? '今日已打' : '打卡'}
+                    {checkedCurrent ? '本期已完' : '打卡'}
                   </button>
                 </div>
 

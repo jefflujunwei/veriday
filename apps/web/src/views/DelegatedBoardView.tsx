@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, UserPlus, UserRoundCheck } from 'lucide-react';
-import { STATUS_IDS, isItemDone, type Item } from '@daybook/core';
+import {
+  STATUS_IDS,
+  getCurrentCycleCompletionLog,
+  isItemDone,
+  type Item,
+} from '@daybook/core';
 import { KanbanCard } from '../components/KanbanCard';
 import { useDayBook } from '../store/DayBookContext';
 
@@ -12,6 +17,7 @@ export const DelegatedBoardView: React.FC = () => {
     activeItems,
     activeStatuses,
     activeAreas,
+    completionLogs,
     getEffectiveArea,
     openNewItemDrawer,
     updateItem,
@@ -38,7 +44,10 @@ export const DelegatedBoardView: React.FC = () => {
           item.statusId === STATUS_IDS.DELEGATED ||
           Boolean(item.assignee && item.assignee.trim().length > 0);
         if (!isDel) return false;
-        if (!showDone && isItemDone(item, statusMap)) return false;
+        const effDone = item.recurrence
+          ? Boolean(getCurrentCycleCompletionLog(item, completionLogs, today))
+          : isItemDone(item, statusMap);
+        if (!showDone && effDone) return false;
         if (selectedAreaId && getEffectiveArea(item)?.id !== selectedAreaId) return false;
         if (q) {
           const hay = `${item.title} ${item.notesMd} ${item.assignee ?? ''}`.toLowerCase();
@@ -51,7 +60,7 @@ export const DelegatedBoardView: React.FC = () => {
         const db = b.dueDate ?? b.nextOccurrenceDate ?? '9999-12-31';
         return da.localeCompare(db);
       });
-  }, [activeItems, getEffectiveArea, search, selectedAreaId, showDone, statusMap]);
+  }, [activeItems, completionLogs, getEffectiveArea, search, selectedAreaId, showDone, statusMap, today]);
 
   // Build ordered columns per person
   const columns = useMemo(() => {
@@ -258,7 +267,10 @@ export const DelegatedBoardView: React.FC = () => {
             const isUnassigned = personKey === UNASSIGNED_KEY;
             const displayName = isUnassigned ? '待指派交办人' : personKey;
             const overdueCount = colItems.filter((it) => {
-              if (isItemDone(it, statusMap)) return false;
+              const effDone = it.recurrence
+                ? Boolean(getCurrentCycleCompletionLog(it, completionLogs, today))
+                : isItemDone(it, statusMap);
+              if (effDone) return false;
               const d = it.dueDate ?? it.nextOccurrenceDate;
               return Boolean(d && d < today);
             }).length;

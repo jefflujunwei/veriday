@@ -20,11 +20,76 @@
   --amber-soft: #F6ECD9;
   --rose: #C86D6D;
   --rose-soft: #F7E6E6;
+  --heat-1: #D3F5E6;
+  --heat-2: #64EEB8;
+  --heat-3: #23CA88;
+  --heat-4: #0E8B67;
   --shadow-card: 0 2px 10px rgba(74, 57, 40, 0.045), 0 1px 2px rgba(74, 57, 40, 0.03);
   --shadow-float: 0 14px 36px rgba(56, 42, 28, 0.12), 0 2px 8px rgba(56, 42, 28, 0.06);
   color-scheme: light;
 }
 
+/* Theme 2: 暖陶赤霞 (Warm Terracotta & Creamy Linen) */
+:root[data-theme="terracotta"] {
+  --bg-paper: #FBF6F0;
+  --bg-sidebar: #F4EAE0;
+  --bg-card: #FFFDFB;
+  --bg-subtle: #F1E5D8;
+  --bg-hover: #E9DACB;
+  --border-warm: #E7D8C8;
+  --border-strong: #D5C1AD;
+  --ink-primary: #332924;
+  --ink-secondary: #75655B;
+  --ink-muted: #A39287;
+  --accent: #C96A4B;
+  --accent-hover: #B3573A;
+  --accent-soft: #F8E7DF;
+  --sage: #5C8A6D;
+  --sage-soft: #E7F1EA;
+  --amber: #C48B3B;
+  --amber-soft: #F7ECDA;
+  --rose: #C76666;
+  --rose-soft: #F8E5E5;
+  --heat-1: #F3D7C8;
+  --heat-2: #E4AE94;
+  --heat-3: #D68463;
+  --heat-4: #C96A4B;
+  --shadow-card: 0 2px 10px rgba(82, 54, 38, 0.05), 0 1px 2px rgba(82, 54, 38, 0.03);
+  --shadow-float: 0 14px 36px rgba(68, 44, 30, 0.13), 0 2px 8px rgba(68, 44, 30, 0.06);
+  color-scheme: light;
+}
+
+/* Theme 3: 晴岚蓝瓷 (Nordic Mist Paper & Porcelain Slate Blue) */
+:root[data-theme="mist"] {
+  --bg-paper: #F4F7FA;
+  --bg-sidebar: #EAF0F6;
+  --bg-card: #FFFFFF;
+  --bg-subtle: #E6EEF6;
+  --bg-hover: #DCE7F2;
+  --border-warm: #D8E3EE;
+  --border-strong: #BFCFE0;
+  --ink-primary: #212F3C;
+  --ink-secondary: #5B6E80;
+  --ink-muted: #8B9CAE;
+  --accent: #2F6B9A;
+  --accent-hover: #24557D;
+  --accent-soft: #E3EFF9;
+  --sage: #2B8A74;
+  --sage-soft: #E3F3EE;
+  --amber: #BD8638;
+  --amber-soft: #F6ECD9;
+  --rose: #C2616D;
+  --rose-soft: #F8E6E9;
+  --heat-1: #D4E8F8;
+  --heat-2: #98C4EA;
+  --heat-3: #5B9BD2;
+  --heat-4: #2F6B9A;
+  --shadow-card: 0 2px 10px rgba(33, 56, 78, 0.045), 0 1px 2px rgba(33, 56, 78, 0.03);
+  --shadow-float: 0 14px 36px rgba(25, 45, 66, 0.12), 0 2px 8px rgba(25, 45, 66, 0.06);
+  color-scheme: light;
+}
+
+/* Theme 4: 深林夜读 (Deep Botanical Forest Dark) */
 :root[data-theme="dark"] {
   --bg-paper: #161A18;
   --bg-sidebar: #111513;
@@ -45,8 +110,42 @@
   --amber-soft: #372E20;
   --rose: #DC8383;
   --rose-soft: #3A2525;
+  --heat-1: #14392C;
+  --heat-2: #195C44;
+  --heat-3: #1E8E64;
+  --heat-4: #23CA88;
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
   --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.48);
+  color-scheme: dark;
+}
+
+/* Theme 5: 星夜琥珀 (Deep Slate Midnight & Warm Golden Amber) */
+:root[data-theme="midnight"] {
+  --bg-paper: #141820;
+  --bg-sidebar: #0F131A;
+  --bg-card: #1C222D;
+  --bg-subtle: #252C3B;
+  --bg-hover: #2E3749;
+  --border-warm: #2B3445;
+  --border-strong: #3D4960;
+  --ink-primary: #EDF1F7;
+  --ink-secondary: #A5B1C4;
+  --ink-muted: #728099;
+  --accent: #E0A44B;
+  --accent-hover: #EEB868;
+  --accent-soft: #332919;
+  --sage: #58BE97;
+  --sage-soft: #17342A;
+  --amber: #E5B263;
+  --amber-soft: #362C1B;
+  --rose: #E0828D;
+  --rose-soft: #3A2429;
+  --heat-1: #342919;
+  --heat-2: #624923;
+  --heat-3: #A17430;
+  --heat-4: #E0A44B;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.54);
   color-scheme: dark;
 }
 

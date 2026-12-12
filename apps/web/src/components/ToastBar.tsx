@@ -7,7 +7,10 @@ export const ToastBar: React.FC = () => {
   if (!toast) return null;
 
   return (
-    <div className="fixed bottom-16 md:bottom-6 left-1/2 z-[75] -translate-x-1/2 px-4">
+    <div
+      data-drawer-keep-open="true"
+      className="fixed bottom-16 md:bottom-6 left-1/2 z-[75] -translate-x-1/2 px-4"
+    >
       <div className="journal-float flex items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-[var(--ink-primary)]">
         <span>{toast.message}</span>
         {toast.undoLabel && toast.onUndo && (

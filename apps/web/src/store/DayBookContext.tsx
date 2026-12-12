@@ -6,10 +6,14 @@ import {
   DEFAULT_STATUSES,
   STATUS_IDS,
   addDays,
+  applyMoveToRecurrence,
+  applySkipToRecurrence,
   buildDailyDigest,
   formatChineseDate,
   getCalendarDayMeta,
   getNextOccurrenceDate,
+  getNextPendingOccurrenceDate,
+  getRecurrenceAnchor,
   isItemDone,
   newId,
   nowIso,
@@ -97,13 +101,14 @@ interface DayBookContextValue {
   syncMessage: string;
   dirtyCount: number;
   selectedItemId: string | null;
+  selectedOccurrenceDate: string | null;
   isDraftOpen: boolean;
   contextMenu: ContextMenuState | null;
   setContextMenu: (menu: ContextMenuState | null) => void;
   toast: ToastNotice | null;
   showToast: (message: string, opts?: { undoLabel?: string; onUndo?: () => Promise<void> | void }) => void;
   dismissToast: () => void;
-  openItemDrawer: (id: string) => void;
+  openItemDrawer: (id: string, occurrenceDate?: string | null, force?: boolean) => void;
   openNewItemDrawer: (defaults?: CreateItemInput) => Promise<Item>;
   closeItemDrawer: () => Promise<void>;
   getEffectiveArea: (item: Pick<Item, 'areaId' | 'projectId'>) => Area | null;
@@ -117,7 +122,9 @@ interface DayBookContextValue {
   restoreItem: (id: string) => Promise<void>;
   permanentlyDeleteItem: (id: string) => Promise<void>;
   toggleItemComplete: (item: Item, occurrenceDate?: string, note?: string | null) => Promise<void>;
-  postponeItemToTomorrow: (item: Item) => Promise<void>;
+  moveRecurringOccurrence: (id: string, fromDate: string, toDate: string) => Promise<void>;
+  skipRecurringOccurrence: (id: string, occurrenceDate: string) => Promise<void>;
+  postponeItemToTomorrow: (item: Item, occurrenceDate?: string) => Promise<void>;
   postponeItemsBatchToTomorrow: (itemsToMove: Item[]) => Promise<void>;
   addSubtask: (itemId: string, title: string) => Promise<void>;
   toggleSubtask: (subtask: Subtask) => Promise<void>;
@@ -328,10 +335,12 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [syncState, setSyncState] = useState<SyncUiState>('local');
   const [syncMessage, setSyncMessage] = useState('仅本地存储');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedOccurrenceDate, setSelectedOccurrenceDate] = useState<string | null>(null);
   const [draftItemId, setDraftItemId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lastClosedRef = useRef<{ id: string; at: number } | null>(null);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -392,14 +401,26 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   useEffect(() => {
+    const THEME_META_COLOR: Record<string, string> = {
+      light: '#FAF7F2',
+      terracotta: '#FBF6F0',
+      mist: '#F4F7FA',
+      dark: '#161A18',
+      midnight: '#141820',
+    };
     const apply = () => {
       const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-      const dark =
-        settings.themeMode === 'dark' || (settings.themeMode === 'system' && prefersDark);
+      const resolved =
+        settings.themeMode === 'system'
+          ? prefersDark
+            ? 'dark'
+            : 'light'
+          : settings.themeMode;
+      const dark = resolved === 'dark' || resolved === 'midnight';
       setIsDarkTheme(dark);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.theme = resolved;
       const metaTheme = document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) metaTheme.setAttribute('content', dark ? '#161A18' : '#FAF7F2');
+      if (metaTheme) metaTheme.setAttribute('content', THEME_META_COLOR[resolved] ?? '#FAF7F2');
     };
     apply();
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -615,12 +636,23 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const openItemDrawer = useCallback(
-    (id: string) => {
+    (id: string, occurrenceDate: string | null = null, force = false) => {
+      if (
+        !force &&
+        lastClosedRef.current &&
+        lastClosedRef.current.id === id &&
+        Date.now() - lastClosedRef.current.at < 260
+      ) {
+        lastClosedRef.current = null;
+        return;
+      }
+      lastClosedRef.current = null;
       if (draftItemId && draftItemId !== id) {
         void discardEmptyDraftIfNeeded(draftItemId);
         setDraftItemId(null);
       }
       setSelectedItemId(id);
+      setSelectedOccurrenceDate(occurrenceDate);
     },
     [discardEmptyDraftIfNeeded, draftItemId],
   );
@@ -637,6 +669,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       setDraftItemId(created.id);
       setSelectedItemId(created.id);
+      setSelectedOccurrenceDate(null);
       return created;
     },
     [createItem, discardEmptyDraftIfNeeded, draftItemId],
@@ -644,7 +677,11 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const closeItemDrawer = useCallback(async () => {
     const closingId = selectedItemId;
+    if (closingId) {
+      lastClosedRef.current = { id: closingId, at: Date.now() };
+    }
     setSelectedItemId(null);
+    setSelectedOccurrenceDate(null);
     setDraftItemId(null);
     if (closingId) {
       await discardEmptyDraftIfNeeded(closingId);
@@ -681,11 +718,29 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       if ('recurrence' in nextPatch || 'startDate' in nextPatch || 'dueDate' in nextPatch) {
         if (merged.recurrence) {
-          const anchor = merged.startDate ?? merged.dueDate ?? today;
-          merged.nextOccurrenceDate =
-            nextPatch.nextOccurrenceDate !== undefined
-              ? nextPatch.nextOccurrenceDate
-              : getNextOccurrenceDate(merged.recurrence, anchor, anchor, true);
+          if (!merged.startDate && !merged.dueDate) {
+            merged.startDate = getRecurrenceAnchor(merged);
+          }
+          const anchor = getRecurrenceAnchor(merged);
+          if (nextPatch.nextOccurrenceDate !== undefined) {
+            merged.nextOccurrenceDate = nextPatch.nextOccurrenceDate;
+          } else if (merged.recurrence.mode === 'after_completion') {
+            merged.nextOccurrenceDate = getNextOccurrenceDate(
+              merged.recurrence,
+              anchor,
+              anchor,
+              true,
+            );
+          } else {
+            const completedDates = snapshotRef.current.completionLogs
+              .filter((l) => !l.deletedAt && l.itemId === merged.id)
+              .map((l) => l.occurrenceDate);
+            merged.nextOccurrenceDate = getNextPendingOccurrenceDate(
+              merged,
+              completedDates,
+              anchor,
+            );
+          }
         } else {
           merged.nextOccurrenceDate = null;
         }
@@ -830,7 +885,14 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const removed: CompletionLog = { ...existingLog, deletedAt: now, updatedAt: now };
           setCompletionLogs((prev) => prev.map((l) => (l.id === removed.id ? removed : l)));
           await persistRecord('completionLogs', removed);
-          await updateItem(item.id, { nextOccurrenceDate: occ });
+          const remainingCompleted = snapshotRef.current.completionLogs
+            .filter((l) => !l.deletedAt && l.itemId === item.id && l.id !== existingLog.id)
+            .map((l) => l.occurrenceDate);
+          const restoredNext =
+            item.recurrence.mode === 'after_completion'
+              ? occ
+              : (getNextPendingOccurrenceDate(item, remainingCompleted, occ) ?? occ);
+          await updateItem(item.id, { nextOccurrenceDate: restoredNext });
           showToast(`已取消「${item.title}」本次打卡`);
         } else {
           const log: CompletionLog = {
@@ -844,9 +906,23 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
           setCompletionLogs((prev) => [log, ...prev]);
           await persistRecord('completionLogs', log);
-          const anchor = item.startDate ?? item.dueDate ?? occ;
-          const baseFrom = item.recurrence.mode === 'after_completion' ? today : occ;
-          const nextOcc = getNextOccurrenceDate(item.recurrence, baseFrom, anchor, false);
+          const anchor = getRecurrenceAnchor(item);
+          const nextCompleted = [
+            ...snapshotRef.current.completionLogs
+              .filter((l) => !l.deletedAt && l.itemId === item.id)
+              .map((l) => l.occurrenceDate),
+            occ,
+          ];
+          const nextOcc =
+            item.recurrence.mode === 'after_completion'
+              ? getNextOccurrenceDate(
+                  item.recurrence,
+                  occ > today ? occ : today,
+                  anchor,
+                  false,
+                )
+              : getNextPendingOccurrenceDate(item, nextCompleted, addDays(occ, 1));
+          const prevNext = item.nextOccurrenceDate;
           await updateItem(item.id, { nextOccurrenceDate: nextOcc });
           showToast(
             nextOcc
@@ -859,7 +935,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 const undone: CompletionLog = { ...log, deletedAt: undoNow, updatedAt: undoNow };
                 setCompletionLogs((prev) => prev.map((l) => (l.id === undone.id ? undone : l)));
                 await persistRecord('completionLogs', undone);
-                await updateItem(item.id, { nextOccurrenceDate: occ });
+                await updateItem(item.id, { nextOccurrenceDate: prevNext ?? occ });
               },
             },
           );
@@ -883,21 +959,157 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [persistRecord, showToast, today, updateItem],
   );
 
+  const moveRecurringOccurrence = useCallback(
+    async (id: string, fromDate: string, toDate: string) => {
+      if (fromDate === toDate) return;
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing || !existing.recurrence) return;
+
+      const prevRecurrence = existing.recurrence;
+      const prevNext = existing.nextOccurrenceDate;
+      const movedLog = snapshotRef.current.completionLogs.find(
+        (l) => !l.deletedAt && l.itemId === id && l.occurrenceDate === fromDate,
+      );
+
+      if (movedLog) {
+        const updatedLog: CompletionLog = {
+          ...movedLog,
+          occurrenceDate: toDate,
+          updatedAt: nowIso(),
+        };
+        setCompletionLogs((prev) => prev.map((l) => (l.id === updatedLog.id ? updatedLog : l)));
+        await persistRecord('completionLogs', updatedLog);
+      }
+
+      if (existing.recurrence.mode === 'after_completion') {
+        await updateItem(id, { nextOccurrenceDate: toDate });
+      } else {
+        const nextRule = applyMoveToRecurrence(existing.recurrence, fromDate, toDate);
+        const completedDates = snapshotRef.current.completionLogs
+          .filter((l) => !l.deletedAt && l.itemId === id)
+          .map((l) => (l.id === movedLog?.id ? toDate : l.occurrenceDate));
+        const minDate = toDate < today ? toDate : today;
+        const nextPending = getNextPendingOccurrenceDate(
+          { ...existing, recurrence: nextRule },
+          completedDates,
+          minDate,
+        );
+        await updateItem(id, { recurrence: nextRule, nextOccurrenceDate: nextPending });
+      }
+
+      if (selectedItemId === id && selectedOccurrenceDate === fromDate) {
+        setSelectedOccurrenceDate(toDate);
+      }
+
+      showToast(
+        `已仅将 ${formatChineseDate(fromDate)} 调整至 ${formatChineseDate(toDate)}（其余周期不变）`,
+        {
+          undoLabel: '撤销',
+          onUndo: async () => {
+            if (movedLog) {
+              const revertedLog: CompletionLog = { ...movedLog, updatedAt: nowIso() };
+              setCompletionLogs((prev) =>
+                prev.map((l) => (l.id === revertedLog.id ? revertedLog : l)),
+              );
+              await persistRecord('completionLogs', revertedLog);
+            }
+            await updateItem(id, { recurrence: prevRecurrence, nextOccurrenceDate: prevNext });
+            if (selectedItemId === id) {
+              setSelectedOccurrenceDate(fromDate);
+            }
+          },
+        },
+      );
+    },
+    [persistRecord, selectedItemId, selectedOccurrenceDate, showToast, today, updateItem],
+  );
+
+  const skipRecurringOccurrence = useCallback(
+    async (id: string, occurrenceDate: string) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing || !existing.recurrence) return;
+
+      const prevRecurrence = existing.recurrence;
+      const prevNext = existing.nextOccurrenceDate;
+      const existingLog = snapshotRef.current.completionLogs.find(
+        (l) => !l.deletedAt && l.itemId === id && l.occurrenceDate === occurrenceDate,
+      );
+
+      if (existingLog) {
+        const removedLog: CompletionLog = {
+          ...existingLog,
+          deletedAt: nowIso(),
+          updatedAt: nowIso(),
+        };
+        setCompletionLogs((prev) => prev.map((l) => (l.id === removedLog.id ? removedLog : l)));
+        await persistRecord('completionLogs', removedLog);
+      }
+
+      if (existing.recurrence.mode === 'after_completion') {
+        const nextOcc = getNextOccurrenceDate(
+          existing.recurrence,
+          occurrenceDate,
+          getRecurrenceAnchor(existing),
+          false,
+        );
+        await updateItem(id, { nextOccurrenceDate: nextOcc });
+      } else {
+        const nextRule = applySkipToRecurrence(existing.recurrence, occurrenceDate);
+        const remainingCompleted = snapshotRef.current.completionLogs
+          .filter((l) => !l.deletedAt && l.itemId === id && l.id !== existingLog?.id)
+          .map((l) => l.occurrenceDate);
+        const nextPending = getNextPendingOccurrenceDate(
+          { ...existing, recurrence: nextRule },
+          remainingCompleted,
+          today,
+        );
+        await updateItem(id, { recurrence: nextRule, nextOccurrenceDate: nextPending });
+      }
+
+      if (selectedItemId === id && selectedOccurrenceDate === occurrenceDate) {
+        setSelectedItemId(null);
+        setSelectedOccurrenceDate(null);
+      }
+
+      showToast(
+        `已仅删除 ${formatChineseDate(occurrenceDate)} 这一次日程（其余周期不变）`,
+        {
+          undoLabel: '撤销',
+          onUndo: async () => {
+            if (existingLog) {
+              const restoredLog: CompletionLog = {
+                ...existingLog,
+                deletedAt: null,
+                updatedAt: nowIso(),
+              };
+              setCompletionLogs((prev) =>
+                prev.map((l) => (l.id === restoredLog.id ? restoredLog : l)),
+              );
+              await persistRecord('completionLogs', restoredLog);
+            }
+            await updateItem(id, { recurrence: prevRecurrence, nextOccurrenceDate: prevNext });
+          },
+        },
+      );
+    },
+    [persistRecord, selectedItemId, selectedOccurrenceDate, showToast, today, updateItem],
+  );
+
   const postponeItemToTomorrow = useCallback(
-    async (item: Item) => {
+    async (item: Item, occurrenceDate?: string) => {
+      if (item.recurrence) {
+        const from = occurrenceDate ?? item.nextOccurrenceDate ?? today;
+        const target = from >= today ? addDays(from, 1) : addDays(today, 1);
+        await moveRecurringOccurrence(item.id, from, target);
+        return;
+      }
       const tomorrow = addDays(today, 1);
       const prevStart = item.startDate;
       const prevDue = item.dueDate;
       const prevNext = item.nextOccurrenceDate;
-      if (item.recurrence) {
-        await updateItem(item.id, { nextOccurrenceDate: tomorrow });
-      } else {
-        const nextStart =
-          item.startDate && item.dueDate && item.startDate < item.dueDate
-            ? item.startDate
-            : tomorrow;
-        await updateItem(item.id, { startDate: nextStart, dueDate: tomorrow });
-      }
+      const nextStart =
+        item.startDate && item.dueDate && item.startDate < item.dueDate ? item.startDate : tomorrow;
+      await updateItem(item.id, { startDate: nextStart, dueDate: tomorrow });
       showToast(`已顺延「${item.title}」至明天`, {
         undoLabel: '撤销',
         onUndo: () =>
@@ -908,7 +1120,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }),
       });
     },
-    [showToast, today, updateItem],
+    [moveRecurringOccurrence, showToast, today, updateItem],
   );
 
   const postponeItemsBatchToTomorrow = useCallback(
@@ -919,11 +1131,20 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: it.id,
         startDate: it.startDate,
         dueDate: it.dueDate,
+        recurrence: it.recurrence,
         nextOccurrenceDate: it.nextOccurrenceDate,
       }));
       for (const item of itemsToMove) {
         if (item.recurrence) {
-          await updateItem(item.id, { nextOccurrenceDate: tomorrow });
+          if (item.recurrence.mode === 'after_completion') {
+            await updateItem(item.id, { nextOccurrenceDate: tomorrow });
+          } else {
+            const from = item.nextOccurrenceDate && item.nextOccurrenceDate <= today
+              ? item.nextOccurrenceDate
+              : today;
+            const nextRule = applyMoveToRecurrence(item.recurrence, from, tomorrow);
+            await updateItem(item.id, { recurrence: nextRule, nextOccurrenceDate: tomorrow });
+          }
         } else {
           const nextStart =
             item.startDate && item.dueDate && item.startDate < item.dueDate
@@ -939,6 +1160,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
             await updateItem(s.id, {
               startDate: s.startDate,
               dueDate: s.dueDate,
+              recurrence: s.recurrence,
               nextOccurrenceDate: s.nextOccurrenceDate,
             });
           }
@@ -1494,6 +1716,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     syncMessage,
     dirtyCount: dirtyKeys.length,
     selectedItemId,
+    selectedOccurrenceDate,
     isDraftOpen: Boolean(draftItemId && selectedItemId === draftItemId),
     contextMenu,
     setContextMenu,
@@ -1514,6 +1737,8 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     restoreItem,
     permanentlyDeleteItem,
     toggleItemComplete,
+    moveRecurringOccurrence,
+    skipRecurringOccurrence,
     postponeItemToTomorrow,
     postponeItemsBatchToTomorrow,
     addSubtask,

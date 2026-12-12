@@ -11,9 +11,11 @@ import {
   UserRoundCheck,
 } from 'lucide-react';
 import {
+  STATUS_IDS,
   diffDays,
   formatChineseDate,
   formatRecurrenceSummary,
+  getCurrentCycleCompletionLog,
   isItemDone,
   type Item,
 } from '@daybook/core';
@@ -54,6 +56,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
     activeStatuses,
     projects,
     subtasks,
+    completionLogs,
     attachments,
     selectedItemId,
     openItemDrawer,
@@ -64,8 +67,12 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
   } = useDayBook();
 
   const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
-  const status = statusMap.get(item.statusId);
-  const done = isItemDone(item, statusMap);
+  const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today);
+  const effectiveOcc = doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
+  const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
+  const rawStatus = statusMap.get(item.statusId);
+  const status =
+    item.recurrence && done ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus) : rawStatus;
   const area = getEffectiveArea(item);
   const surface = getAreaCardSurface(area);
   const project = item.projectId
@@ -82,7 +89,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
   const notePreview = summarizeMarkdown(item.notesMd);
 
   const displayDate = item.recurrence
-    ? item.nextOccurrenceDate
+    ? doneLog?.occurrenceDate ?? item.nextOccurrenceDate
     : item.dueDate ?? item.startDate;
   const isOverdue = !done && Boolean(displayDate && displayDate < today);
   const overdueDays = isOverdue && displayDate ? diffDays(displayDate, today) : 0;
@@ -98,13 +105,20 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       onDragStart={(e) => onDragStartItem(item, e)}
       onDragEnd={() => onDragEndItem?.()}
       onClick={() => {
-        if (window.innerWidth < 768) openItemDrawer(item.id);
+        if (window.innerWidth < 768) {
+          openItemDrawer(item.id, item.recurrence ? effectiveOcc : null);
+        }
       }}
-      onDoubleClick={() => openItemDrawer(item.id)}
+      onDoubleClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        setContextMenu({ item, x: e.clientX, y: e.clientY });
+        setContextMenu({
+          item,
+          occurrenceDate: item.recurrence ? effectiveOcc : undefined,
+          x: e.clientX,
+          y: e.clientY,
+        });
       }}
       style={{
         backgroundColor: surface.bg,
@@ -142,7 +156,7 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           title={done ? '取消完成' : '标记完成'}
           onClick={(e) => {
             e.stopPropagation();
-            void toggleItemComplete(item);
+            void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined);
           }}
           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
             done
@@ -156,7 +170,8 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
 
       {/* Title */}
       <h4
-        className={`text-[14px] font-semibold leading-snug break-words ${
+        title={item.title || '未命名事项'}
+        className={`truncate text-[14px] font-semibold leading-snug ${
           done ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'
         }`}
       >

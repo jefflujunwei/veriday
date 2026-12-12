@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  STATUS_IDS,
   addDays,
   expandOccurrencesInRange,
   formatChineseDate,
@@ -53,12 +54,12 @@ export const CalendarView: React.FC = () => {
     selectedItemId,
     openItemDrawer,
     openNewItemDrawer,
-    closeItemDrawer,
     setContextMenu,
     showToast,
     getEffectiveArea,
     getAreaCardSurface,
     toggleItemComplete,
+    moveRecurringOccurrence,
     updateItem,
   } = useDayBook();
 
@@ -91,12 +92,17 @@ export const CalendarView: React.FC = () => {
   const projectMap = useMemo(() => new Map(activeProjects.map((p) => [p.id, p])), [activeProjects]);
   const areaMap = useMemo(() => new Map(activeAreas.map((a) => [a.id, a])), [activeAreas]);
 
-  const completedKeySet = useMemo(() => {
-    const set = new Set<string>();
+  const { completedKeySet, completedDatesByItem } = useMemo(() => {
+    const keySet = new Set<string>();
+    const byItem = new Map<string, string[]>();
     for (const l of completionLogs) {
-      if (!l.deletedAt) set.add(`${l.itemId}:${l.occurrenceDate}`);
+      if (l.deletedAt) continue;
+      keySet.add(`${l.itemId}:${l.occurrenceDate}`);
+      const list = byItem.get(l.itemId) ?? [];
+      list.push(l.occurrenceDate);
+      byItem.set(l.itemId, list);
     }
-    return set;
+    return { completedKeySet: keySet, completedDatesByItem: byItem };
   }, [completionLogs]);
 
   const undatedItems = useMemo(
@@ -139,7 +145,12 @@ export const CalendarView: React.FC = () => {
       if (filterAreaId && getEffectiveArea(item)?.id !== filterAreaId) continue;
 
       if (item.recurrence) {
-        const occs = expandOccurrencesInRange(item, rangeStart, rangeEnd);
+        const occs = expandOccurrencesInRange(
+          item,
+          rangeStart,
+          rangeEnd,
+          completedDatesByItem.get(item.id) ?? [],
+        );
         for (const d of occs) {
           push(d, {
             item,
@@ -168,7 +179,7 @@ export const CalendarView: React.FC = () => {
       });
     }
     return map;
-  }, [activeItems, completedKeySet, filterAreaId, getEffectiveArea, statusMap, visibleDays]);
+  }, [activeItems, completedDatesByItem, completedKeySet, filterAreaId, getEffectiveArea, statusMap, visibleDays]);
 
   const shiftPeriod = (delta: number) => {
     if (calMode === 'next7') {
@@ -204,25 +215,27 @@ export const CalendarView: React.FC = () => {
     e.preventDefault();
     setDragOverDate(null);
     const draggedId = e.dataTransfer.getData('text/daybook-item-id');
+    const draggedOccDate = e.dataTransfer.getData('text/daybook-occ-date');
     if (!draggedId) return;
     const item = activeItems.find((i) => i.id === draggedId);
     if (!item) return;
-    const prevStart = item.startDate;
-    const prevDue = item.dueDate;
-    const prevNext = item.nextOccurrenceDate;
 
     if (item.recurrence) {
-      void updateItem(item.id, { nextOccurrenceDate: dateStr });
-    } else {
-      void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
+      const fromDate = draggedOccDate || item.nextOccurrenceDate || today;
+      if (fromDate === dateStr) return;
+      void moveRecurringOccurrence(item.id, fromDate, dateStr);
+      return;
     }
+
+    const prevStart = item.startDate;
+    const prevDue = item.dueDate;
+    void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
     showToast(`已将「${item.title || '事项'}」排期至 ${formatChineseDate(dateStr)}`, {
       undoLabel: '撤销',
       onUndo: () =>
         updateItem(item.id, {
           startDate: prevStart,
           dueDate: prevDue,
-          nextOccurrenceDate: prevNext,
         }),
     });
   };
@@ -251,17 +264,9 @@ export const CalendarView: React.FC = () => {
         : HEADERS_SUN;
 
   return (
-    <div
-      className="flex h-full flex-col gap-3"
-      onClick={() => {
-        if (selectedItemId) void closeItemDrawer();
-      }}
-    >
+    <div className="flex h-full flex-col gap-3">
       {/* Top Command Toolbar (Notion Ultimate Brain style) */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2.5"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
             {calMode === 'next7' ? '未来 7 天排期' : `${viewYear}年${viewMonth}月`}
@@ -408,7 +413,6 @@ export const CalendarView: React.FC = () => {
         {/* Non-blocking Dockable Inbox Panel (drag cards straight into ANY calendar day!) */}
         {showInboxDock && (
           <aside
-            onClick={(e) => e.stopPropagation()}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOverInbox(true);
@@ -454,7 +458,7 @@ export const CalendarView: React.FC = () => {
                       key={it.id}
                       draggable
                       onDragStart={(e) => e.dataTransfer.setData('text/daybook-item-id', it.id)}
-                      onDoubleClick={() => openItemDrawer(it.id)}
+                      onDoubleClick={() => openItemDrawer(it.id, null, true)}
                       onClick={() => {
                         if (window.innerWidth < 768) openItemDrawer(it.id);
                       }}
@@ -465,7 +469,10 @@ export const CalendarView: React.FC = () => {
                       style={{ backgroundColor: surface.bg, borderColor: surface.border }}
                       className="cursor-grab rounded-xl border p-2.5 shadow-2xs transition hover:shadow-xs"
                     >
-                      <p className="text-xs font-semibold text-[var(--ink-primary)] leading-snug">
+                      <p
+                        title={it.title || '未命名事项'}
+                        className="truncate text-xs font-semibold text-[var(--ink-primary)] leading-snug"
+                      >
                         {it.title || '未命名事项'}
                       </p>
                       <div className="mt-1.5 flex items-center justify-between gap-1">
@@ -530,57 +537,71 @@ export const CalendarView: React.FC = () => {
         )}
 
         {/* Full-Width Calendar Grid */}
-        <div className="journal-card flex-1 overflow-hidden rounded-2xl flex flex-col min-h-[540px]">
-          <div className="grid grid-cols-7 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/70 text-center text-xs font-medium text-[var(--ink-muted)]">
-            {weekdayHeaders.map((h) => (
-              <div key={h} className="py-2 truncate px-1">
-                {h}
-              </div>
-            ))}
-          </div>
-
-          <div
-            className={`grid flex-1 grid-cols-7 overflow-y-auto divide-x divide-y divide-[var(--border-warm)]/75 ${
-              calMode !== 'month' ? 'auto-rows-fr' : ''
-            }`}
-          >
-            {visibleDays.map((d) => {
-              const meta = getCalendarDayMeta(d);
-              const inCurrentMonth = calMode !== 'month' || meta.month === viewMonth;
-              const isToday = d === today;
-              const isDragTarget = dragOverDate === d;
-              const entries = entriesByDate.get(d) ?? [];
-              const milestones = projectMilestonesByDate.get(d) ?? [];
-
+        <div className="journal-card flex-1 min-h-0 overflow-hidden rounded-2xl flex flex-col">
+          <div className="grid shrink-0 grid-cols-7 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/70 text-center text-xs font-medium text-[var(--ink-muted)]">
+            {weekdayHeaders.map((h) => {
+              const isWeekendHeader = h === '周六' || h === '周日' || h.endsWith('周六') || h.endsWith('周日');
               return (
                 <div
-                  key={d}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    void openNewItemDrawer({
-                      startDate: d,
-                      dueDate: d,
-                      areaId: filterAreaId,
-                    });
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (dragOverDate !== d) setDragOverDate(d);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverDate === d) setDragOverDate(null);
-                  }}
-                  onDrop={(e) => handleDropOnDay(d, e)}
-                  className={`group/cell flex flex-col p-1.5 sm:p-2 transition-colors ${
-                    calMode !== 'month' ? 'min-h-[420px]' : 'min-h-[144px]'
-                  } ${
-                    isDragTarget
-                      ? 'bg-[var(--accent-soft)]/70'
-                      : inCurrentMonth
-                        ? 'bg-[var(--bg-card)]'
-                        : 'bg-[var(--bg-paper)]/65 opacity-60'
+                  key={h}
+                  className={`py-2 truncate px-1 ${
+                    isWeekendHeader ? 'bg-[var(--bg-subtle)]/45 text-[var(--ink-muted)]/85' : ''
                   }`}
                 >
+                  {h}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div
+              className={`grid grid-cols-7 ${
+                calMode === 'month'
+                  ? 'auto-rows-[minmax(140px,auto)]'
+                  : 'min-h-full auto-rows-[minmax(420px,1fr)]'
+              }`}
+            >
+              {visibleDays.map((d, idx) => {
+                const meta = getCalendarDayMeta(d);
+                const inCurrentMonth = calMode !== 'month' || meta.month === viewMonth;
+                const isToday = d === today;
+                const isDragTarget = dragOverDate === d;
+                const entries = entriesByDate.get(d) ?? [];
+                const milestones = projectMilestonesByDate.get(d) ?? [];
+                const isLastCol = idx % 7 === 6;
+
+                return (
+                  <div
+                    key={d}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      void openNewItemDrawer({
+                        startDate: d,
+                        dueDate: d,
+                        areaId: filterAreaId,
+                      });
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverDate !== d) setDragOverDate(d);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverDate === d) setDragOverDate(null);
+                    }}
+                    onDrop={(e) => handleDropOnDay(d, e)}
+                    className={`group/cell min-w-0 flex flex-col border-b border-[var(--border-warm)]/75 p-1.5 sm:p-2 transition-colors ${
+                      isLastCol ? '' : 'border-r'
+                    } ${
+                      isDragTarget
+                        ? 'bg-[var(--accent-soft)]/70'
+                        : inCurrentMonth
+                          ? meta.isRestDay
+                            ? 'bg-[var(--bg-paper)]/85'
+                            : 'bg-[var(--bg-card)]'
+                          : 'bg-[var(--bg-paper)]/55 opacity-55'
+                    }`}
+                  >
                   {/* Day Header */}
                   <div className="mb-1.5 flex items-center justify-between gap-1 select-none">
                     <div className="flex items-center gap-1 min-w-0">
@@ -624,9 +645,11 @@ export const CalendarView: React.FC = () => {
                       className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums ${
                         isToday
                           ? 'bg-[#DC5B4B] text-white shadow-xs'
-                          : meta.day === 1
-                            ? 'text-[var(--ink-primary)]'
-                            : 'text-[var(--ink-secondary)]'
+                          : meta.isRestDay
+                            ? 'text-[var(--ink-muted)]'
+                            : meta.day === 1
+                              ? 'text-[var(--ink-primary)]'
+                              : 'text-[var(--ink-secondary)]'
                       }`}
                     >
                       {meta.day === 1 && calMode === 'month' ? `${meta.month}月1日` : meta.day}
@@ -658,10 +681,14 @@ export const CalendarView: React.FC = () => {
                   )}
 
                   {/* Stacked Notion-style Area-tinted Task Cards */}
-                  <div className="flex-1 space-y-1.5">
+                  <div className="space-y-1.5">
                     {entries.map((entry) => {
                       const { item, isRecurringInstance, done } = entry;
-                      const status = statusMap.get(item.statusId);
+                      const rawStatus = statusMap.get(item.statusId);
+                      const status =
+                        isRecurringInstance && done
+                          ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus)
+                          : rawStatus;
                       const area = getEffectiveArea(item);
                       const surface = getAreaCardSurface(area);
                       const project = item.projectId ? projectMap.get(item.projectId) : null;
@@ -676,16 +703,21 @@ export const CalendarView: React.FC = () => {
                           onDragStart={(e) => {
                             e.stopPropagation();
                             e.dataTransfer.setData('text/daybook-item-id', item.id);
+                            if (isRecurringInstance) {
+                              e.dataTransfer.setData('text/daybook-occ-date', d);
+                            }
                           }}
                           onClick={(e) => {
                             e.stopPropagation();
                             setFocusedCardKey(cardKey);
-                            if (window.innerWidth < 768) openItemDrawer(item.id);
+                            if (window.innerWidth < 768) {
+                              openItemDrawer(item.id, isRecurringInstance ? d : null);
+                            }
                           }}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
                             setFocusedCardKey(cardKey);
-                            openItemDrawer(item.id);
+                            openItemDrawer(item.id, isRecurringInstance ? d : null, true);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -702,13 +734,14 @@ export const CalendarView: React.FC = () => {
                             backgroundColor: surface.bg,
                             borderColor: isSelected ? surface.accent : surface.border,
                           }}
-                          className={`group/card relative cursor-pointer rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
+                          className={`group/card relative min-w-0 overflow-hidden cursor-pointer rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
                             isSelected ? 'ring-2 ring-offset-0' : ''
                           } ${done ? 'opacity-55' : ''}`}
                         >
-                          <div className="flex items-start justify-between gap-1.5">
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
                             <div
-                              className={`text-[12.5px] font-semibold leading-snug break-words line-clamp-2 ${
+                              title={item.title || '未命名事项...'}
+                              className={`min-w-0 flex-1 truncate text-[12.5px] font-semibold leading-snug ${
                                 done
                                   ? 'line-through text-[var(--ink-muted)]'
                                   : item.title
@@ -729,7 +762,7 @@ export const CalendarView: React.FC = () => {
                                   isRecurringInstance ? d : undefined,
                                 );
                               }}
-                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
                                 done
                                   ? 'border-[var(--sage)] bg-[var(--sage)] text-white opacity-100'
                                   : 'border-[var(--border-strong)] bg-[var(--bg-card)]/90 opacity-0 group-hover/card:opacity-100 hover:border-[var(--sage)]'
@@ -788,9 +821,10 @@ export const CalendarView: React.FC = () => {
                       );
                     })}
                   </div>
-                </div>
-              );
-            })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

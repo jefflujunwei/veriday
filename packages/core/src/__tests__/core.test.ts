@@ -5,6 +5,8 @@ import {
   STATUS_IDS,
   addDays,
   addMonths,
+  applyMoveToRecurrence,
+  applySkipToRecurrence,
   buildDailyDigest,
   buildHeatmapData,
   buildReviewSummary,
@@ -12,8 +14,10 @@ import {
   formatDigestMarkdown,
   formatRecurrenceSummary,
   getCalendarDayMeta,
+  getCurrentCycleCompletionLog,
   getMonthGridDays,
   getNextOccurrenceDate,
+  getNextPendingOccurrenceDate,
   getUpcomingOccurrences,
   isChineseWorkday,
   mergeItemLww,
@@ -141,6 +145,188 @@ describe('recurrence engine (solar, rolling, lunar)', () => {
 
     const item = makeItem({ startDate: '2026-01-01', recurrence: lunarBirthday });
     expect(expandOccurrencesInRange(item, '2026-09-01', '2026-09-30')).toEqual(['2026-09-25']);
+  });
+
+  it('retains completed recurring occurrences in calendar range and resolves current cycle log', () => {
+    const rolling = makeItem({
+      id: 'item_roll',
+      startDate: '2026-12-12',
+      nextOccurrenceDate: '2026-12-26',
+      recurrence: { mode: 'after_completion', unit: 'day', interval: 14 },
+    });
+    expect(
+      expandOccurrencesInRange(rolling, '2026-12-01', '2026-12-31', ['2026-12-12']),
+    ).toEqual(['2026-12-12', '2026-12-26']);
+
+    const log: CompletionLog = {
+      id: 'log_roll',
+      itemId: 'item_roll',
+      occurrenceDate: '2026-12-12',
+      completedAt: '2026-12-12T06:00:00.000Z',
+      note: null,
+      updatedAt: '2026-12-12T06:00:00.000Z',
+      deletedAt: null,
+    };
+    expect(getCurrentCycleCompletionLog(rolling, [log], '2026-12-12')?.id).toBe('log_roll');
+    // Once the next cycle arrives, it is no longer considered completed
+    expect(getCurrentCycleCompletionLog(rolling, [log], '2026-12-26')).toBeNull();
+  });
+
+  it('supports single-occurrence move/skip without affecting earlier or later cycles', () => {
+    const monWedFri = {
+      mode: 'fixed_solar' as const,
+      freq: 'weekly' as const,
+      interval: 1,
+      byWeekday: [1, 3, 5],
+    };
+    // Even with startDate=null, anchor stays at createdAt (2026-12-12), NEVER drifting with nextOccurrenceDate
+    const baseItem = makeItem({
+      id: 'item_workout',
+      startDate: null,
+      dueDate: null,
+      createdAt: '2026-12-12T08:00:00.000Z',
+      recurrence: monWedFri,
+      nextOccurrenceDate: '2026-12-14',
+    });
+
+    // 1. Move Wednesday (12-16) to Thursday (12-17): Monday (12-14) and Friday (12-18) stay intact
+    const movedWed = {
+      ...baseItem,
+      recurrence: applyMoveToRecurrence(monWedFri, '2026-12-16', '2026-12-17'),
+    };
+    expect(expandOccurrencesInRange(movedWed, '2026-12-14', '2026-12-20')).toEqual([
+      '2026-12-14',
+      '2026-12-17',
+      '2026-12-18',
+    ]);
+    expect(getNextPendingOccurrenceDate(movedWed, ['2026-12-14'], '2026-12-15')).toBe('2026-12-17');
+
+    // 2. Move Friday (12-18) to next Tuesday (12-22): Monday (12-14) & Wednesday (12-16) DO NOT disappear
+    const movedFri = {
+      ...baseItem,
+      recurrence: applyMoveToRecurrence(monWedFri, '2026-12-18', '2026-12-22'),
+      nextOccurrenceDate: '2026-12-22', // Even if nextOccurrenceDate moves forward
+    };
+    expect(expandOccurrencesInRange(movedFri, '2026-12-14', '2026-12-25')).toEqual([
+      '2026-12-14',
+      '2026-12-16',
+      '2026-12-21',
+      '2026-12-22',
+      '2026-12-23',
+      '2026-12-25',
+    ]);
+
+    // 3. Skip/delete only Wednesday (12-16): Monday & Friday stay intact
+    const skippedWed = {
+      ...baseItem,
+      recurrence: applySkipToRecurrence(monWedFri, '2026-12-16'),
+    };
+    expect(expandOccurrencesInRange(skippedWed, '2026-12-14', '2026-12-20')).toEqual([
+      '2026-12-14',
+      '2026-12-18',
+    ]);
+
+    // 4. Complete Friday (12-18) while Mon (12-14) & Wed (12-16) remain uncompleted: earlier days DO NOT vanish
+    const afterCompletingFri = {
+      ...baseItem,
+      nextOccurrenceDate: '2026-12-21',
+    };
+    expect(
+      expandOccurrencesInRange(afterCompletingFri, '2026-12-14', '2026-12-21', ['2026-12-18']),
+    ).toEqual(['2026-12-14', '2026-12-16', '2026-12-18', '2026-12-21']);
+  });
+
+  it('supports monthly nth/last workday, restday, nth weekday, and rest-day shifting', () => {
+    // 1. 1st Chinese workday of each month:
+    //    2026-01: Jan 1-3 元旦休, Jan 4 周日调休上班 -> 2026-01-04
+    //    2026-05: May 1-5 劳动节休 -> 2026-05-06
+    //    2026-10: Oct 1-7 国庆休 -> 2026-10-08
+    const firstCnWorkday = {
+      mode: 'fixed_solar' as const,
+      freq: 'monthly' as const,
+      interval: 1,
+      monthlyKind: 'nth_workday' as const,
+      monthlyNth: 1,
+      useChineseWorkdays: true,
+    };
+    expect(getUpcomingOccurrences(firstCnWorkday, '2026-01-01', 1, '2026-01-01')).toEqual([
+      '2026-01-04',
+    ]);
+    expect(getUpcomingOccurrences(firstCnWorkday, '2026-05-01', 1, '2026-01-01')).toEqual([
+      '2026-05-06',
+    ]);
+    expect(getUpcomingOccurrences(firstCnWorkday, '2026-10-01', 1, '2026-01-01')).toEqual([
+      '2026-10-08',
+    ]);
+    expect(formatRecurrenceSummary(firstCnWorkday)).toBe('每月第 1 个法定工作日');
+
+    // 2. Last Chinese workday of month (2026-02-28 is Saturday makeup workday; 2026-05-29 is Friday)
+    const lastCnWorkday = {
+      mode: 'fixed_solar' as const,
+      freq: 'monthly' as const,
+      interval: 1,
+      monthlyKind: 'nth_workday' as const,
+      monthlyNth: -1,
+      useChineseWorkdays: true,
+    };
+    expect(getUpcomingOccurrences(lastCnWorkday, '2026-02-01', 1, '2026-01-01')).toEqual([
+      '2026-02-28',
+    ]);
+    expect(getUpcomingOccurrences(lastCnWorkday, '2026-05-01', 1, '2026-01-01')).toEqual([
+      '2026-05-29',
+    ]);
+    expect(formatRecurrenceSummary(lastCnWorkday)).toBe('每月最后一个法定工作日');
+
+    // 3. 1st Monday of month, shifted to next workday if holiday (May 4, 2026 is Labor Day rest -> May 6)
+    const firstMonShift = {
+      mode: 'fixed_solar' as const,
+      freq: 'monthly' as const,
+      interval: 1,
+      monthlyKind: 'nth_weekday' as const,
+      monthlyNth: 1,
+      monthlyWeekday: 1,
+      shiftIfRestDay: 'next_workday' as const,
+      useChineseWorkdays: true,
+    };
+    expect(getUpcomingOccurrences(firstMonShift, '2026-05-01', 2, '2026-01-01')).toEqual([
+      '2026-05-06',
+      '2026-06-01',
+    ]);
+    expect(formatRecurrenceSummary(firstMonShift)).toBe('每月第 1 个周一（遇休顺延）');
+
+    // 4. 1st restday of month (2026-05-01 is Friday Labor Day rest; 2026-12-05 is Saturday)
+    const firstRestday = {
+      mode: 'fixed_solar' as const,
+      freq: 'monthly' as const,
+      interval: 1,
+      monthlyKind: 'nth_restday' as const,
+      monthlyNth: 1,
+      useChineseWorkdays: true,
+    };
+    expect(getUpcomingOccurrences(firstRestday, '2026-05-01', 1, '2026-01-01')).toEqual([
+      '2026-05-01',
+    ]);
+    expect(getUpcomingOccurrences(firstRestday, '2026-12-01', 1, '2026-01-01')).toEqual([
+      '2026-12-05',
+    ]);
+    expect(formatRecurrenceSummary(firstRestday)).toBe('每月第 1 个休息日');
+
+    // 5. Cross-month shift: Monthly 1st with prev_workday -> May 1, 2026 shifts back to Apr 30, 2026!
+    const firstPrevWorkday = {
+      mode: 'fixed_solar' as const,
+      freq: 'monthly' as const,
+      interval: 1,
+      monthlyKind: 'day_of_month' as const,
+      dayOfMonth: 1,
+      shiftIfRestDay: 'prev_workday' as const,
+      useChineseWorkdays: true,
+    };
+    const aprilMay = expandOccurrencesInRange(
+      makeItem({ startDate: '2026-04-01', recurrence: firstPrevWorkday }),
+      '2026-04-01',
+      '2026-05-31',
+    );
+    expect(aprilMay).toEqual(['2026-04-01', '2026-04-30']);
   });
 });
 

@@ -45,6 +45,21 @@ export function todayStr(now: Date = new Date()): string {
 }
 
 /**
+ * Converts an ISO timestamp string to local YYYY-MM-DD, avoiding UTC midnight drift.
+ */
+export function isoToLocalDateStr(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const raw: string = iso;
+  if (DATE_RE.test(raw) && isValidDateStr(raw)) return raw;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) {
+    const prefix = raw.slice(0, 10);
+    return isValidDateStr(prefix) ? prefix : null;
+  }
+  return toDateStr(d);
+}
+
+/**
  * Construct a local-noon Date so arithmetic never breaks around DST shifts.
  */
 export function makeLocalDate(year: number, month: number, day: number): Date {

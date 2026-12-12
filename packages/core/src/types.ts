@@ -48,7 +48,17 @@ export interface Project {
   deletedAt: string | null;
 }
 
-export interface FixedSolarRecurrence {
+export interface RecurrenceExceptions {
+  /** Single occurrence dates (YYYY-MM-DD, original formula date) skipped / deleted */
+  excludedDates?: string[];
+  /** Single occurrence reschedules: originalFormulaDate (YYYY-MM-DD) -> movedToDate (YYYY-MM-DD) */
+  movedDates?: Record<string, string>;
+}
+
+export type MonthlyRuleKind = 'day_of_month' | 'nth_workday' | 'nth_restday' | 'nth_weekday';
+export type RestDayShift = 'none' | 'next_workday' | 'prev_workday';
+
+export interface FixedSolarRecurrence extends RecurrenceExceptions {
   mode: 'fixed_solar';
   freq: 'daily' | 'workdays' | 'weekly' | 'monthly' | 'yearly';
   interval: number;
@@ -56,9 +66,17 @@ export interface FixedSolarRecurrence {
   dayOfMonth?: number | 'last';
   monthOfYear?: number;
   useChineseWorkdays?: boolean;
+  /** Monthly positioning mode (defaults to 'day_of_month' when omitted) */
+  monthlyKind?: MonthlyRuleKind;
+  /** Positive (1..31 = "第 N 个") or negative (-1..-31 = "倒数第 N 个", -1 = 最后一个) */
+  monthlyNth?: number;
+  /** ISO weekday 1 (Mon) .. 7 (Sun) when monthlyKind === 'nth_weekday' */
+  monthlyWeekday?: number;
+  /** Optional shift when target lands on a rest day (for 'day_of_month' & 'nth_weekday') */
+  shiftIfRestDay?: RestDayShift;
 }
 
-export interface AfterCompletionRecurrence {
+export interface AfterCompletionRecurrence extends RecurrenceExceptions {
   mode: 'after_completion';
   unit: 'day' | 'week' | 'month';
   interval: number;
@@ -66,7 +84,7 @@ export interface AfterCompletionRecurrence {
 
 export type LunarLeapStrategy = 'regular_only' | 'include_leap' | 'prefer_leap';
 
-export interface FixedLunarRecurrence {
+export interface FixedLunarRecurrence extends RecurrenceExceptions {
   mode: 'fixed_lunar';
   freq: 'monthly' | 'yearly';
   lunarMonth?: number;
@@ -161,8 +179,10 @@ export interface WebhookSettings {
   channels: WebhookChannel[];
 }
 
+export type ThemeMode = 'system' | 'light' | 'terracotta' | 'mist' | 'dark' | 'midnight';
+
 export interface AppSettings {
-  themeMode: 'system' | 'light' | 'dark';
+  themeMode: ThemeMode;
   syncServerUrl: string;
   syncAuthToken: string;
   deviceName: string;

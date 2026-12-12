@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Archive, Plus, Search } from 'lucide-react';
-import { STATUS_IDS, isItemDone, type Item } from '@daybook/core';
+import {
+  STATUS_IDS,
+  getCurrentCycleCompletionLog,
+  isItemDone,
+  type Item,
+} from '@daybook/core';
 import { KanbanCard } from '../components/KanbanCard';
 import { useDayBook } from '../store/DayBookContext';
 
@@ -10,9 +15,11 @@ export const StatusBoardView: React.FC = () => {
     activeItems,
     activeStatuses,
     activeAreas,
+    completionLogs,
     getEffectiveArea,
     openNewItemDrawer,
     updateItem,
+    toggleItemComplete,
     archiveAllDoneItems,
     showToast,
   } = useDayBook();
@@ -44,15 +51,22 @@ export const StatusBoardView: React.FC = () => {
       });
   }, [activeItems, getEffectiveArea, search, selectedAreaId]);
 
+  const getEffectiveStatusId = (it: Item): string => {
+    if (it.recurrence && getCurrentCycleCompletionLog(it, completionLogs, today)) {
+      return STATUS_IDS.DONE;
+    }
+    return it.statusId;
+  };
+
   const visibleStatuses = useMemo(
     () =>
       activeStatuses.filter((st) => {
         if (st.id === STATUS_IDS.CANCELLED && !showCancelledCol) {
-          return filteredItems.some((it) => it.statusId === st.id);
+          return filteredItems.some((it) => getEffectiveStatusId(it) === st.id);
         }
         return true;
       }),
-    [activeStatuses, filteredItems, showCancelledCol],
+    [activeStatuses, completionLogs, filteredItems, showCancelledCol, today],
   );
 
   const doneCount = useMemo(
@@ -74,10 +88,34 @@ export const StatusBoardView: React.FC = () => {
     if (!itemId) return;
 
     const item = activeItems.find((i) => i.id === itemId);
-    if (!item || item.statusId === targetStatusId) return;
+    if (!item) return;
+
+    const targetStatus = statusMap.get(targetStatusId);
+    if (item.recurrence) {
+      const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today);
+      if (targetStatus?.groupType === 'done') {
+        if (!doneLog) {
+          void toggleItemComplete(item, item.nextOccurrenceDate ?? today);
+        }
+        return;
+      }
+      if (doneLog) {
+        void toggleItemComplete(item, doneLog.occurrenceDate);
+      }
+      if (item.statusId !== targetStatusId) {
+        const prevStatusId = item.statusId;
+        void updateItem(item.id, { statusId: targetStatusId });
+        showToast(`已将「${item.title || '事项'}」移至「${targetStatus?.name ?? '新状态'}」`, {
+          undoLabel: '撤销',
+          onUndo: () => updateItem(item.id, { statusId: prevStatusId }),
+        });
+      }
+      return;
+    }
+
+    if (item.statusId === targetStatusId) return;
 
     const prevStatusId = item.statusId;
-    const targetStatus = statusMap.get(targetStatusId);
     void updateItem(item.id, { statusId: targetStatusId });
     showToast(`已将「${item.title || '事项'}」移至「${targetStatus?.name ?? '新状态'}」`, {
       undoLabel: '撤销',
@@ -173,7 +211,7 @@ export const StatusBoardView: React.FC = () => {
       {/* Horizontal Draggable Kanban Columns */}
       <div className="flex flex-1 gap-4 overflow-x-auto pb-4 items-start">
         {visibleStatuses.map((status) => {
-          const colItems = filteredItems.filter((it) => it.statusId === status.id);
+          const colItems = filteredItems.filter((it) => getEffectiveStatusId(it) === status.id);
           const isOver = dragOverStatusId === status.id;
 
           return (

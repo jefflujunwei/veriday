@@ -227,7 +227,7 @@ export const ArchiveView: React.FC = () => {
                   className="rounded-3xl border p-5 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         {area && (
                           <span
@@ -249,7 +249,9 @@ export const ArchiveView: React.FC = () => {
                           <Clock className="h-3 w-3" /> 归档于：{formatTimestamp(proj.archivedAt ?? proj.updatedAt)}
                         </span>
                       </div>
-                      <h3 className="text-base font-bold text-[var(--ink-primary)]">{proj.name}</h3>
+                      <h3 title={proj.name} className="truncate text-base font-bold text-[var(--ink-primary)]">
+                        {proj.name}
+                      </h3>
                     </div>
 
                     <div className="flex items-center gap-1.5 text-xs">
@@ -365,7 +367,10 @@ export const ArchiveView: React.FC = () => {
                         )}
                       </div>
 
-                      <h3 className="text-base font-bold text-[var(--ink-primary)] break-words">
+                      <h3
+                        title={item.title || '未命名事项'}
+                        className="truncate text-base font-bold text-[var(--ink-primary)]"
+                      >
                         {item.title || '未命名事项'}
                       </h3>
                     </div>

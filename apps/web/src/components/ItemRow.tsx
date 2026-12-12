@@ -10,9 +10,11 @@ import {
   UserRoundCheck,
 } from 'lucide-react';
 import {
+  STATUS_IDS,
   diffDays,
   formatChineseDate,
   formatRecurrenceSummary,
+  getCurrentCycleCompletionLog,
   isItemDone,
   type Item,
 } from '@daybook/core';
@@ -55,24 +57,24 @@ export const ItemRow: React.FC<ItemRowProps> = ({
 
   const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
   const projectMap = new Map(activeProjects.map((p) => [p.id, p]));
-  const status = statusMap.get(item.statusId);
   const area = getEffectiveArea(item);
   const surface = getAreaCardSurface(area);
   const project = item.projectId ? projectMap.get(item.projectId) : null;
 
-  const effectiveOcc = occurrenceDate ?? item.nextOccurrenceDate ?? today;
-  const done = item.recurrence
-    ? completionLogs.some(
-        (l) => !l.deletedAt && l.itemId === item.id && l.occurrenceDate === effectiveOcc,
-      )
-    : isItemDone(item, statusMap);
+  const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today, occurrenceDate);
+  const effectiveOcc =
+    occurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
+  const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
+  const rawStatus = statusMap.get(item.statusId);
+  const status =
+    item.recurrence && done ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus) : rawStatus;
 
   const itemSubtasks = subtasks.filter((s) => !s.deletedAt && s.itemId === item.id);
   const doneSubtasks = itemSubtasks.filter((s) => s.isDone).length;
   const itemAttachments = attachments.filter((a) => !a.deletedAt && a.itemId === item.id);
 
   const displayDate = item.recurrence
-    ? occurrenceDate ?? item.nextOccurrenceDate
+    ? occurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate
     : item.dueDate ?? item.startDate;
   const isOverdue = !done && Boolean(displayDate && displayDate < today);
   const overdueDays = isOverdue && displayDate ? diffDays(displayDate, today) : 0;
@@ -84,11 +86,16 @@ export const ItemRow: React.FC<ItemRowProps> = ({
 
   return (
     <div
-      onClick={() => openItemDrawer(item.id)}
-      onDoubleClick={() => openItemDrawer(item.id)}
+      onClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
+      onDoubleClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
       onContextMenu={(e) => {
         e.preventDefault();
-        setContextMenu({ item, occurrenceDate, x: e.clientX, y: e.clientY });
+        setContextMenu({
+          item,
+          occurrenceDate: item.recurrence ? effectiveOcc : undefined,
+          x: e.clientX,
+          y: e.clientY,
+        });
       }}
       style={{
         backgroundColor: done ? undefined : surface.bg,
@@ -108,7 +115,7 @@ export const ItemRow: React.FC<ItemRowProps> = ({
         aria-label={done ? '标记为未完成' : '标记为完成'}
         onClick={(e) => {
           e.stopPropagation();
-          void toggleItemComplete(item, occurrenceDate);
+          void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined);
         }}
         className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-all ${
           done
@@ -121,9 +128,10 @@ export const ItemRow: React.FC<ItemRowProps> = ({
 
       {/* Main content */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <p
-            className={`text-[15px] leading-snug font-semibold break-words ${
+            title={item.title || '未命名事项'}
+            className={`min-w-0 flex-1 truncate text-[15px] leading-snug font-semibold ${
               done ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'
             }`}
           >
@@ -136,7 +144,7 @@ export const ItemRow: React.FC<ItemRowProps> = ({
               title="顺延到明天"
               onClick={(e) => {
                 e.stopPropagation();
-                void postponeItemToTomorrow(item);
+                void postponeItemToTomorrow(item, item.recurrence ? effectiveOcc : undefined);
               }}
               className="opacity-100 md:opacity-0 md:group-hover:opacity-100 shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--bg-card)]/80 px-2 py-1 text-xs text-[var(--ink-secondary)] hover:text-[var(--accent)] transition"
             >

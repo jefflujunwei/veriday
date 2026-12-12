@@ -18,6 +18,7 @@ import {
   DEFAULT_WEBHOOK_SETTINGS,
   newId,
   type StatusGroup,
+  type ThemeMode,
   type WebhookChannel,
   type WebhookSettings,
 } from '@daybook/core';
@@ -567,29 +568,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
           {tab === 'appearance' && (
             <div className="space-y-6">
-              <section className="space-y-2.5">
-                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">手账主题模式</h3>
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  {[
-                    { id: 'system', label: '跟随系统' },
-                    { id: 'light', label: '森系米白手账' },
-                    { id: 'dark', label: '深林护眼夜读' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        void updateSettings({ themeMode: opt.id as 'system' | 'light' | 'dark' })
-                      }
-                      className={`rounded-2xl border py-2.5 font-medium transition ${
-                        settings.themeMode === opt.id
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-warm)] bg-[var(--bg-paper)] text-[var(--ink-secondary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+              <section className="space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--ink-primary)]">手账配色主题（5 套精选 + 跟随系统）</h3>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    切换后全局界面、复盘热力图与移动端状态栏同步联动
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  {(
+                    [
+                      {
+                        id: 'system',
+                        label: '跟随系统',
+                        desc: '自动切换深浅模式',
+                        swatches: ['#FAF7F2', '#0E8B67', '#161A18'],
+                      },
+                      {
+                        id: 'light',
+                        label: '森系手账',
+                        desc: '暖米白 · 维瑞派绿',
+                        swatches: ['#FAF7F2', '#0E8B67', '#64EEB8'],
+                      },
+                      {
+                        id: 'terracotta',
+                        label: '暖陶赤霞',
+                        desc: '温润亚麻 · 经典赤陶',
+                        swatches: ['#FBF6F0', '#C96A4B', '#E4AE94'],
+                      },
+                      {
+                        id: 'mist',
+                        label: '晴岚蓝瓷',
+                        desc: '清透雾白 · 青瓷石板蓝',
+                        swatches: ['#F4F7FA', '#2F6B9A', '#98C4EA'],
+                      },
+                      {
+                        id: 'dark',
+                        label: '深林夜读',
+                        desc: '深森墨绿 · 薄荷微光',
+                        swatches: ['#161A18', '#23CA88', '#64EEB8'],
+                      },
+                      {
+                        id: 'midnight',
+                        label: '星夜琥珀',
+                        desc: '静谧蓝黑 · 暖金琥珀',
+                        swatches: ['#141820', '#E0A44B', '#A17430'],
+                      },
+                    ] as Array<{
+                      id: ThemeMode;
+                      label: string;
+                      desc: string;
+                      swatches: [string, string, string];
+                    }>
+                  ).map((opt) => {
+                    const active = settings.themeMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => void updateSettings({ themeMode: opt.id })}
+                        className={`flex flex-col items-start gap-2 rounded-2xl border p-3 text-left transition ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40'
+                            : 'border-[var(--border-warm)] bg-[var(--bg-paper)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          {opt.swatches.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="h-4 w-4 rounded-full border border-black/10 shadow-2xs"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <div>
+                          <div
+                            className={`font-semibold ${
+                              active ? 'text-[var(--accent)]' : 'text-[var(--ink-primary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--ink-muted)]">{opt.desc}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 

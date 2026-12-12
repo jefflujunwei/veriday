@@ -67,7 +67,7 @@ export const TrashView: React.FC = () => {
         <div>
           <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--ink-primary)]">
             <Trash2 className="h-5 w-5 text-[var(--rose)]" />
-            已删除（回收站）
+            近期删除（回收站）
           </h1>
           <p className="text-xs text-[var(--ink-muted)]">
             所有删除操作均先进入这里，可随时一键撤销恢复，直到你主动彻底清除
@@ -138,7 +138,7 @@ export const TrashView: React.FC = () => {
                       key={proj.id}
                       className="journal-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
                     >
-                      <div className="space-y-1 min-w-0">
+                      <div className="space-y-1 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[var(--ink-muted)]">
                             项目
@@ -155,7 +155,10 @@ export const TrashView: React.FC = () => {
                             <Clock className="h-3 w-3" /> 删除于 {formatDeletedTime(proj.deletedAt)}
                           </span>
                         </div>
-                        <p className="text-sm font-semibold text-[var(--ink-primary)] line-through opacity-80">
+                        <p
+                          title={proj.name}
+                          className="truncate text-sm font-semibold text-[var(--ink-primary)] line-through opacity-80"
+                        >
                           {proj.name}
                         </p>
                         {proj.notesMd.trim() && (
@@ -239,7 +242,10 @@ export const TrashView: React.FC = () => {
                           )}
                         </div>
 
-                        <p className="text-sm font-semibold text-[var(--ink-primary)] line-through opacity-80 break-words">
+                        <p
+                          title={item.title || '未命名事项'}
+                          className="truncate text-sm font-semibold text-[var(--ink-primary)] line-through opacity-80"
+                        >
                           {item.title || '未命名事项'}
                         </p>
 
