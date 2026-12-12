@@ -1,4 +1,4 @@
-# 派序 veriday `v0.3.0`
+# 派序 veriday `v0.3.1`
 
 <p align="left">
   <img src="./brand/logo/veriday-zh-horizontal-light.svg" alt="派序 veriday — 萌芽对勾矩阵" height="64" />
@@ -20,10 +20,10 @@
 每次迭代准备发新版本时，运行一条命令即可同步更新全部 workspace、前端界面版本号与 Android `versionCode` / `versionName`：
 
 ```powershell
-npm run version:bump -- 0.3.1
+npm run version:bump -- 0.3.2
 git add -A
-git commit -m "chore: release v0.3.1"
-git tag v0.3.1
+git commit -m "chore: release v0.3.2"
+git tag v0.3.2
 git push origin main --tags
 ```
 
@@ -36,6 +36,7 @@ git push origin main --tags
 - **Area → Project → Task 层级（Ultimate Brain 风格）**：每个事项单一归属一个领域（预置 `工作 / 生活 / 学习 / 健康 / 财务 / 家庭`，卡片底色直接按领域柔和着色），可按需挂靠阶段性项目；纯 `YYYY-MM-DD` 本地日期避免时区偏移。
 - **日历 C 位卡片交互**：默认进入全宽卡片月历 / 周历，每张卡片直观展示标题、状态胶囊与领域底色；支持**双击空白日期**侧边抽屉（Side-Peek）无保存新建（留空关闭自动丢弃）、**双击卡片**编辑/完成、**右键卡片**秒改状态/领域/项目/优先级/删除、拖拽跨天改期，以及顶栏 **`无日期 (N)`** 收件箱。
 - **交办跟进**：内置「交办中」状态与轻量「交办人」字段（自动补全），专设「交办跟进」视图按人聚合盯结果。
+- **所见即所得 Markdown 描述（任务 & 项目）**：基于 TipTap 的 WYSIWYG Markdown 编辑器，粘贴 Markdown（标题、清单勾选框、表格、代码块、引用、链接）即刻所见即所得呈现，底层以标准 Markdown 自动保存并支持一键切回源码。
 - **5 套精选配色主题 & 自动隐藏可拖拽侧栏**：内置「森系手账 / 暖陶赤霞 / 晴岚蓝瓷 / 深林夜读 / 星夜琥珀」5 套配色（外加跟随系统），复盘热力图同步联动；桌面端侧栏默认完全隐藏、鼠标靠左边缘平滑滑出（可图钉固定），9 个四字菜单项支持自由拖拽排序。
 - **「待办项目」双模式整合视图**：单视图一键切换「按时间清单（时段分组/纯时间列表）」与「按项目层级（领域筛选 + 项目卡片展开直看具体任务与进度）」。
 - **三合一周期引擎 + 单次例外**：

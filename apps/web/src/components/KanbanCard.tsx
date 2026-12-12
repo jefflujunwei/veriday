@@ -38,8 +38,11 @@ const PRIORITY_META: Record<string, { label: string; color: string; bg: string }
 function summarizeMarkdown(md: string): string {
   return md
     .replace(/^#+\s+/gm, '')
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/gm, '')
     .replace(/^>\s+/gm, '')
-    .replace(/[*_`~]/g, '')
+    .replace(/^\s*\|[\s:|-]+\|\s*$/gm, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`~|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

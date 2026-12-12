@@ -27,6 +27,7 @@ import {
   type ProjectStatus,
 } from '@daybook/core';
 import { ItemRow } from '../components/ItemRow';
+import { MarkdownEditor } from '../components/MarkdownEditor';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { useDayBook } from '../store/DayBookContext';
 
@@ -401,39 +402,48 @@ export const TodoListView: React.FC = () => {
           </div>
         </div>
 
-        {/* Expanded Project Workspace: inline notes/meta + child tasks */}
+        {/* Expanded Project Workspace: WYSIWYG Markdown description + meta + child tasks */}
         {expanded && (
           <div className="border-t border-[var(--border-warm)]/65 bg-[var(--bg-card)]/55 px-4 py-3 space-y-3">
-            {/* Compact inline project settings strip */}
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <input
-                type="text"
+            {/* Compact Project Meta & WYSIWYG Markdown Description */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">
+                  项目描述（支持 Markdown 粘贴所见即所得）
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={proj.areaId ?? ''}
+                    onChange={(e) => void upsertProject({ ...proj, areaId: e.target.value || null })}
+                    title="调整所属领域"
+                    className="rounded-xl border border-[var(--border-warm)]/80 bg-[var(--bg-card)]/90 px-2.5 py-1 text-xs text-[var(--ink-secondary)]"
+                  >
+                    <option value="">无领域</option>
+                    {activeAreas.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={proj.targetDate ?? ''}
+                    onChange={(e) =>
+                      void upsertProject({ ...proj, targetDate: e.target.value || null })
+                    }
+                    title="项目目标日（同步显示在日历节点上）"
+                    className="rounded-xl border border-[var(--border-warm)]/80 bg-[var(--bg-card)]/90 px-2 py-1 text-xs text-[var(--ink-secondary)]"
+                  />
+                </div>
+              </div>
+
+              <MarkdownEditor
+                key={proj.id}
+                compact
                 value={proj.notesMd}
-                onChange={(e) => void upsertProject({ ...proj, notesMd: e.target.value })}
-                placeholder="补充项目目标或备注（实时保存）..."
-                className="min-w-[180px] flex-1 rounded-xl border border-[var(--border-warm)]/80 bg-[var(--bg-card)]/90 px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
-              <select
-                value={proj.areaId ?? ''}
-                onChange={(e) => void upsertProject({ ...proj, areaId: e.target.value || null })}
-                title="调整所属领域"
-                className="rounded-xl border border-[var(--border-warm)]/80 bg-[var(--bg-card)]/90 px-2.5 py-1.5 text-xs text-[var(--ink-secondary)]"
-              >
-                <option value="">无领域</option>
-                {activeAreas.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                value={proj.targetDate ?? ''}
-                onChange={(e) =>
-                  void upsertProject({ ...proj, targetDate: e.target.value || null })
-                }
-                title="项目目标日（同步显示在日历节点上）"
-                className="rounded-xl border border-[var(--border-warm)]/80 bg-[var(--bg-card)]/90 px-2 py-1 text-xs text-[var(--ink-secondary)]"
+                onChange={(md) => void upsertProject({ ...proj, notesMd: md })}
+                placeholder="输入或粘贴项目背景、目标拆解、里程碑清单或表格（Markdown 自动所见即所得）..."
+                minHeightClass="min-h-[82px]"
               />
             </div>
 

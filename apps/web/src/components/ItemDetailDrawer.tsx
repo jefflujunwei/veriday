@@ -7,14 +7,12 @@ import {
   CheckSquare,
   ChevronsRight,
   Download,
-  Eye,
   FileText,
   Flag,
   FolderKanban,
   History,
   Layers,
   Paperclip,
-  Pencil,
   Plus,
   Repeat,
   Trash2,
@@ -33,7 +31,7 @@ import {
   type Priority,
 } from '@daybook/core';
 import { useDayBook } from '../store/DayBookContext';
-import { MarkdownView } from './MarkdownView';
+import { MarkdownEditor } from './MarkdownEditor';
 import { RecurrenceEditor } from './RecurrenceEditor';
 
 const PRIORITIES: Array<{ value: Priority; label: string; color: string }> = [
@@ -84,7 +82,6 @@ export const ItemDetailDrawer: React.FC = () => {
 
   const item = nonDeletedItems.find((i) => i.id === selectedItemId) ?? null;
 
-  const [notesPreview, setNotesPreview] = useState(false);
   const [showRecurrence, setShowRecurrence] = useState(false);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
@@ -98,7 +95,6 @@ export const ItemDetailDrawer: React.FC = () => {
 
   useEffect(() => {
     if (!item) return;
-    setNotesPreview(false);
     setShowRecurrence(Boolean(item.recurrence));
     setCreatingProject(false);
     if (!item.title) {
@@ -188,6 +184,7 @@ export const ItemDetailDrawer: React.FC = () => {
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
+    if (e.defaultPrevented) return;
     const pastedFiles = Array.from(e.clipboardData.files);
     if (pastedFiles.length > 0) {
       e.preventDefault();
@@ -701,42 +698,24 @@ export const ItemDetailDrawer: React.FC = () => {
             </form>
           </div>
 
-          {/* Spacious Markdown Notes (live auto-saved) */}
+          {/* WYSIWYG Markdown Notes (live auto-saved) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--ink-primary)]">正文与备注</span>
-              <button
-                type="button"
-                onClick={() => setNotesPreview((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-              >
-                {notesPreview ? (
-                  <>
-                    <Pencil className="h-3 w-3" /> 编辑
-                  </>
-                ) : (
-                  <>
-                    <Eye className="h-3 w-3" /> 预览
-                  </>
-                )}
-              </button>
+              <span className="text-xs font-semibold text-[var(--ink-primary)]">
+                任务描述与备注
+              </span>
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                粘贴 Markdown 自动所见即所得 · Ctrl+V 可贴图
+              </span>
             </div>
-            {notesPreview ? (
-              <div
-                onClick={() => setNotesPreview(false)}
-                className="min-h-[110px] cursor-text rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)] p-3.5"
-              >
-                <MarkdownView content={item.notesMd} />
-              </div>
-            ) : (
-              <textarea
-                rows={6}
-                value={item.notesMd}
-                onChange={(e) => void updateItem(item.id, { notesMd: e.target.value })}
-                placeholder="直接写下细节、金额、进展或链接（支持 Markdown，实时保存，随时 Ctrl+V 贴截图）..."
-                className="w-full rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)] p-3.5 text-sm leading-relaxed text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
-            )}
+            <MarkdownEditor
+              key={item.id}
+              value={item.notesMd}
+              onChange={(md) => void updateItem(item.id, { notesMd: md })}
+              placeholder="直接写作或粘贴 Markdown（标题、加粗、清单、表格、代码块即刻所见即所得）..."
+              minHeightClass="min-h-[160px]"
+              onPasteFiles={(files) => void handleFiles(files)}
+            />
           </div>
 
           {/* Attachments */}

@@ -3,7 +3,7 @@ import type { AppSettings, Area, Status, WebhookSettings } from './types.js';
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 
