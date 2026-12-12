@@ -1,0 +1,246 @@
+export type StatusGroup = 'todo' | 'active' | 'done';
+export type Priority = 'none' | 'low' | 'medium' | 'high';
+export type ProjectStatus = 'planned' | 'active' | 'on_hold' | 'completed';
+
+export interface Status {
+  id: string;
+  name: string;
+  groupType: StatusGroup;
+  color: string;
+  sortOrder: number;
+  isSystem: boolean;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/**
+ * Single-ownership life/work domain (Ultimate Brain "Area").
+ * Determines the pastel card background tint on the Calendar and boards.
+ */
+export interface Area {
+  id: string;
+  name: string;
+  /** Accent / text color */
+  color: string;
+  /** Soft pastel card background in light journal mode */
+  cardBgLight: string;
+  /** Soft low-saturation card tint in dark mode */
+  cardBgDark: string;
+  sortOrder: number;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/**
+ * Optional goal-oriented grouping under a single Area (Ultimate Brain "Project").
+ */
+export interface Project {
+  id: string;
+  name: string;
+  areaId: string | null;
+  status: ProjectStatus;
+  targetDate: string | null;
+  notesMd: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+  deletedAt: string | null;
+}
+
+export interface FixedSolarRecurrence {
+  mode: 'fixed_solar';
+  freq: 'daily' | 'workdays' | 'weekly' | 'monthly' | 'yearly';
+  interval: number;
+  byWeekday?: number[];
+  dayOfMonth?: number | 'last';
+  monthOfYear?: number;
+  useChineseWorkdays?: boolean;
+}
+
+export interface AfterCompletionRecurrence {
+  mode: 'after_completion';
+  unit: 'day' | 'week' | 'month';
+  interval: number;
+}
+
+export type LunarLeapStrategy = 'regular_only' | 'include_leap' | 'prefer_leap';
+
+export interface FixedLunarRecurrence {
+  mode: 'fixed_lunar';
+  freq: 'monthly' | 'yearly';
+  lunarMonth?: number;
+  lunarDay: number;
+  leapStrategy?: LunarLeapStrategy;
+}
+
+export type RecurrenceRule =
+  | FixedSolarRecurrence
+  | AfterCompletionRecurrence
+  | FixedLunarRecurrence;
+
+/**
+ * Core Task / Event item (single unified table).
+ * Strictly belongs to at most ONE Area (`areaId`) and optionally ONE Project (`projectId`).
+ */
+export interface Item {
+  id: string;
+  title: string;
+  notesMd: string;
+  statusId: string;
+  priority: Priority;
+  /** Optional person name for delegated / follow-up tracking ("交办中 · 张三") */
+  assignee: string | null;
+  /** Single Area ownership (determines card background color) */
+  areaId: string | null;
+  /** Optional Project under an Area */
+  projectId: string | null;
+  /** Pure local calendar date YYYY-MM-DD (nullable) */
+  startDate: string | null;
+  /** Pure local calendar date YYYY-MM-DD (nullable) */
+  dueDate: string | null;
+  recurrence: RecurrenceRule | null;
+  nextOccurrenceDate: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+  deletedAt: string | null;
+}
+
+export interface Subtask {
+  id: string;
+  itemId: string;
+  title: string;
+  isDone: boolean;
+  sortOrder: number;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface CompletionLog {
+  id: string;
+  itemId: string;
+  occurrenceDate: string;
+  completedAt: string;
+  note: string | null;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export type AttachmentUploadState = 'local_only' | 'synced';
+
+export interface Attachment {
+  id: string;
+  itemId: string;
+  sha256: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  uploadState: AttachmentUploadState;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface WebhookChannel {
+  id: string;
+  name: string;
+  type: 'wecom' | 'feishu' | 'generic';
+  url: string;
+  enabled: boolean;
+  secret?: string;
+}
+
+export interface WebhookSettings {
+  enabled: boolean;
+  pushTime: string;
+  timezone: string;
+  channels: WebhookChannel[];
+}
+
+export interface AppSettings {
+  themeMode: 'system' | 'light' | 'dark';
+  syncServerUrl: string;
+  syncAuthToken: string;
+  deviceName: string;
+  quickAddShortcut: string;
+  weekStartsOn: 1 | 7;
+  lastServerSeq: number;
+  lastSyncedAt: string | null;
+}
+
+export interface SyncChangeset {
+  statuses: Status[];
+  areas: Area[];
+  projects: Project[];
+  items: Item[];
+  subtasks: Subtask[];
+  completionLogs: CompletionLog[];
+  attachments: Attachment[];
+}
+
+export interface SyncPushRequest {
+  deviceId: string;
+  changes: SyncChangeset;
+}
+
+export interface SyncPushResponse {
+  latestSeq: number;
+  appliedCount: number;
+  conflictItemIds: string[];
+  serverTime: string;
+}
+
+export interface SyncPullResponse {
+  latestSeq: number;
+  changes: SyncChangeset;
+  serverTime: string;
+}
+
+export interface BackupBundle {
+  version: 2;
+  exportedAt: string;
+  data: SyncChangeset;
+}
+
+export interface DigestEntry {
+  itemId: string;
+  title: string;
+  statusName: string;
+  assignee: string | null;
+  dueDate: string | null;
+  areaName: string | null;
+  projectName: string | null;
+  isRecurring: boolean;
+  recurrenceLabel: string | null;
+  overdueDays: number;
+}
+
+export interface DailyDigest {
+  dateStr: string;
+  lunarSummary: string;
+  overdue: DigestEntry[];
+  todayDue: DigestEntry[];
+  todayRecurring: DigestEntry[];
+  delegatedActive: DigestEntry[];
+}
+
+export interface HeatmapDay {
+  dateStr: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface ReviewSummary {
+  totalActive: number;
+  totalDelegated: number;
+  completedLast7Days: number;
+  completedLast30Days: number;
+  recurringCheckinsLast30Days: number;
+  currentStreakDays: number;
+  areaBreakdown: Array<{ areaId: string; name: string; color: string; count: number }>;
+  assigneeBreakdown: Array<{ assignee: string; activeCount: number; overdueCount: number }>;
+}

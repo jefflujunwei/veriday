@@ -1,0 +1,783 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Archive,
+  ArchiveRestore,
+  Calendar,
+  Check,
+  CheckSquare,
+  ChevronsRight,
+  Download,
+  Eye,
+  FileText,
+  Flag,
+  FolderKanban,
+  History,
+  Layers,
+  Paperclip,
+  Pencil,
+  Plus,
+  Repeat,
+  Trash2,
+  Upload,
+  UserRoundCheck,
+  X,
+} from 'lucide-react';
+import {
+  STATUS_IDS,
+  addDays,
+  formatChineseDate,
+  formatRecurrenceSummary,
+  isItemDone,
+  type Attachment,
+  type Priority,
+} from '@daybook/core';
+import { useDayBook } from '../store/DayBookContext';
+import { MarkdownView } from './MarkdownView';
+import { RecurrenceEditor } from './RecurrenceEditor';
+
+const PRIORITIES: Array<{ value: Priority; label: string; color: string }> = [
+  { value: 'none', label: '无', color: '#8C8275' },
+  { value: 'low', label: '低', color: '#537F65' },
+  { value: 'medium', label: '中', color: '#B07B2F' },
+  { value: 'high', label: '高', color: '#C85A5A' },
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const ItemDetailDrawer: React.FC = () => {
+  const {
+    today,
+    selectedItemId,
+    isDraftOpen,
+    closeItemDrawer,
+    nonDeletedItems,
+    activeStatuses,
+    activeAreas,
+    activeProjects,
+    subtasks,
+    completionLogs,
+    attachments,
+    assigneesHistory,
+    getEffectiveArea,
+    getAreaCardSurface,
+    updateItem,
+    archiveItem,
+    unarchiveItem,
+    deleteItem,
+    toggleItemComplete,
+    addSubtask,
+    toggleSubtask,
+    deleteSubtask,
+    addAttachment,
+    deleteAttachment,
+    getAttachmentBlobUrl,
+    upsertProject,
+  } = useDayBook();
+
+  const item = nonDeletedItems.find((i) => i.id === selectedItemId) ?? null;
+
+  const [notesPreview, setNotesPreview] = useState(false);
+  const [showRecurrence, setShowRecurrence] = useState(false);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!item) return;
+    setNotesPreview(false);
+    setShowRecurrence(Boolean(item.recurrence));
+    setCreatingProject(false);
+    if (!item.title) {
+      window.setTimeout(() => titleInputRef.current?.focus(), 40);
+    }
+  }, [item?.id]);
+
+  // Escape key closes side-peek smoothly (auto-saving or discarding blank draft)
+  useEffect(() => {
+    if (!item) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !lightboxUrl) {
+        void closeItemDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [item, lightboxUrl, closeItemDrawer]);
+
+  const itemAttachments = item
+    ? attachments.filter((a) => !a.deletedAt && a.itemId === item.id)
+    : [];
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      for (const att of itemAttachments) {
+        if (blobUrls[att.sha256]) continue;
+        const url = await getAttachmentBlobUrl(att);
+        if (active && url) {
+          setBlobUrls((prev) => ({ ...prev, [att.sha256]: url }));
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [itemAttachments.map((a) => a.sha256).join(','), getAttachmentBlobUrl]);
+
+  if (!item) return null;
+
+  const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
+  const done = isItemDone(item, statusMap);
+  const effectiveArea = getEffectiveArea(item);
+  const areaSurface = getAreaCardSurface(effectiveArea);
+
+  const itemSubtasks = subtasks
+    .filter((s) => !s.deletedAt && s.itemId === item.id)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const itemLogs = completionLogs
+    .filter((l) => !l.deletedAt && l.itemId === item.id)
+    .sort((a, b) => b.occurrenceDate.localeCompare(a.occurrenceDate));
+
+  const handleFiles = async (files: FileList | File[]) => {
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const att = await addAttachment(item.id, file);
+        const url = await getAttachmentBlobUrl(att);
+        if (url) setBlobUrls((prev) => ({ ...prev, [att.sha256]: url }));
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const pastedFiles = Array.from(e.clipboardData.files);
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void handleFiles(pastedFiles);
+    }
+  };
+
+  const handleDownloadAttachment = async (att: Attachment) => {
+    const url = blobUrls[att.sha256] ?? (await getAttachmentBlobUrl(att));
+    if (!url) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = att.filename;
+    a.click();
+  };
+
+  const handleCreateInlineProject = async () => {
+    if (!newProjectName.trim()) return;
+    const created = await upsertProject({
+      name: newProjectName.trim(),
+      areaId: item.areaId,
+    });
+    await updateItem(item.id, { projectId: created.id, areaId: created.areaId ?? item.areaId });
+    setNewProjectName('');
+    setCreatingProject(false);
+  };
+
+  const isDelegatedStatus = item.statusId === STATUS_IDS.DELEGATED;
+
+  return (
+    <>
+      {/* Mobile-only dim backdrop; Desktop keeps calendar visible side-by-side (Notion Side-Peek) */}
+      <div
+        className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] lg:hidden"
+        onClick={() => void closeItemDrawer()}
+      />
+
+      <aside
+        onPaste={handlePaste}
+        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[490px] flex-col border-l border-[var(--border-warm)] bg-[var(--bg-card)] shadow-2xl lg:relative lg:z-20 lg:w-[440px] xl:w-[490px] lg:shrink-0 lg:shadow-[-8px_0_24px_rgba(64,48,32,0.06)]"
+      >
+        {/* Top subtle Area color accent strip */}
+        <div
+          className="h-1.5 w-full shrink-0 transition-colors"
+          style={{ backgroundColor: areaSurface.accent }}
+        />
+
+        {/* Top toolbar */}
+        <div className="flex items-center justify-between border-b border-[var(--border-warm)] px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void closeItemDrawer()}
+              className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition"
+              title="收起侧边抽屉 (Esc)"
+            >
+              <ChevronsRight className="h-4 w-4" />
+            </button>
+            <span className="text-xs text-[var(--ink-muted)]">
+              {isDraftOpen && !item.title.trim()
+                ? '输入名称即自动保存 · 留空关闭将自动丢弃'
+                : '实时自动保存'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void toggleItemComplete(item)}
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
+                done
+                  ? 'bg-[var(--sage)] text-white'
+                  : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)]'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              {done ? '已完成' : '标记完成'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (item.archivedAt) {
+                  void unarchiveItem(item.id);
+                } else {
+                  void archiveItem(item.id);
+                }
+              }}
+              className="rounded-xl p-1.5 text-[var(--ink-muted)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)] transition"
+              title={item.archivedAt ? '取消归档' : '归档此事项'}
+            >
+              {item.archivedAt ? (
+                <ArchiveRestore className="h-4 w-4" />
+              ) : (
+                <Archive className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void deleteItem(item.id)}
+              className="rounded-xl p-1.5 text-[var(--ink-muted)] hover:bg-[var(--rose-soft)] hover:text-[var(--rose)] transition"
+              title="删除事项（底部可撤销）"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Notion-style Side-Peek body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* Large bold Title (auto-saved on every keystroke) */}
+          <input
+            ref={titleInputRef}
+            type="text"
+            value={item.title}
+            onChange={(e) => void updateItem(item.id, { title: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && item.title.trim()) {
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            placeholder="输入事项名称..."
+            className={`w-full bg-transparent text-2xl font-bold tracking-tight placeholder:text-[var(--ink-muted)]/60 focus:outline-none ${
+              done ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'
+            }`}
+          />
+
+          {/* Compact Notion-style Property Table */}
+          <div className="space-y-3 text-xs border-b border-[var(--border-warm)] pb-5">
+            {/* Status */}
+            <div className="grid grid-cols-[84px_1fr] items-start gap-2">
+              <span className="pt-1 text-[var(--ink-muted)]">状态 Status</span>
+              <div className="flex flex-wrap gap-1.5">
+                {activeStatuses.map((st) => {
+                  const selected = item.statusId === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => void updateItem(item.id, { statusId: st.id })}
+                      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition"
+                      style={
+                        selected
+                          ? { backgroundColor: st.color, color: '#fff' }
+                          : { backgroundColor: `${st.color}1A`, color: st.color }
+                      }
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: selected ? '#fff' : st.color }}
+                      />
+                      {st.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Single Area (determines card pastel color) */}
+            <div className="grid grid-cols-[84px_1fr] items-start gap-2">
+              <span className="pt-1 inline-flex items-center gap-1 text-[var(--ink-muted)]">
+                <Layers className="h-3.5 w-3.5" /> 领域 Area
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void updateItem(item.id, { areaId: null })}
+                  className={`rounded-full px-2.5 py-1 transition ${
+                    !effectiveArea
+                      ? 'bg-[var(--ink-primary)] text-[var(--bg-card)] font-medium'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  无领域
+                </button>
+                {activeAreas.map((area) => {
+                  const selected = effectiveArea?.id === area.id;
+                  return (
+                    <button
+                      key={area.id}
+                      type="button"
+                      onClick={() => void updateItem(item.id, { areaId: area.id })}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition"
+                      style={
+                        selected
+                          ? { backgroundColor: area.color, color: '#fff' }
+                          : {
+                              backgroundColor: area.cardBgLight,
+                              color: area.color,
+                              border: `1px solid ${area.color}38`,
+                            }
+                      }
+                    >
+                      {area.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Project */}
+            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)]">
+                <FolderKanban className="h-3.5 w-3.5" /> 项目 Project
+              </span>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={item.projectId ?? ''}
+                    onChange={(e) =>
+                      void updateItem(item.id, { projectId: e.target.value || null })
+                    }
+                    className="flex-1 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2.5 py-1.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    <option value="">空白（直接归属领域）</option>
+                    {activeProjects.map((p) => {
+                      const pArea = activeAreas.find((a) => a.id === p.areaId);
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {pArea ? `[${pArea.name}] ` : ''}
+                          {p.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setCreatingProject((v) => !v)}
+                    className="rounded-xl bg-[var(--bg-subtle)] px-2 py-1.5 text-[var(--ink-secondary)] hover:text-[var(--accent)]"
+                    title="快速新建项目"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {creatingProject && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleCreateInlineProject();
+                      }}
+                      placeholder="新项目名..."
+                      className="flex-1 rounded-xl border border-[var(--accent)] bg-[var(--bg-card)] px-2.5 py-1 text-xs focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateInlineProject()}
+                      className="rounded-xl bg-[var(--accent)] px-2.5 py-1 text-white font-medium"
+                    >
+                      创建
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* People / Delegated Assignee */}
+            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 ${
+                  isDelegatedStatus ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                <UserRoundCheck className="h-3.5 w-3.5" /> 交办人
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  list="drawer-assignee-list"
+                  value={item.assignee ?? ''}
+                  onChange={(e) =>
+                    void updateItem(item.id, { assignee: e.target.value || null })
+                  }
+                  placeholder="留空为本人，填写人名便于盯进度"
+                  className={`flex-1 rounded-xl border px-2.5 py-1.5 text-xs focus:outline-none ${
+                    isDelegatedStatus || item.assignee
+                      ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/50 text-[var(--ink-primary)]'
+                      : 'border-[var(--border-warm)] bg-[var(--bg-paper)] text-[var(--ink-primary)]'
+                  }`}
+                />
+                <datalist id="drawer-assignee-list">
+                  {assigneesHistory.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            {/* Dates (Due & optional span Start) */}
+            <div className="grid grid-cols-[84px_1fr] items-start gap-2">
+              <span className="pt-1.5 inline-flex items-center gap-1 text-[var(--ink-muted)]">
+                <Calendar className="h-3.5 w-3.5" /> 日期 Due
+              </span>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[var(--ink-muted)]">开始（可选跨天）</span>
+                    <input
+                      type="date"
+                      value={item.startDate ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value || null;
+                        const patch: Partial<typeof item> = { startDate: val };
+                        if (val && item.dueDate && val > item.dueDate) patch.dueDate = val;
+                        void updateItem(item.id, patch);
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2 py-1 text-xs text-[var(--ink-primary)]"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-[var(--ink-muted)]">截止日期</span>
+                    <input
+                      type="date"
+                      value={item.dueDate ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value || null;
+                        const patch: Partial<typeof item> = { dueDate: val };
+                        if (val && (!item.startDate || item.startDate > val)) patch.startDate = val;
+                        void updateItem(item.id, patch);
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2 py-1 text-xs text-[var(--ink-primary)]"
+                    />
+                  </label>
+                </div>
+                <div className="flex gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => void updateItem(item.id, { startDate: today, dueDate: today })}
+                    className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--accent)]"
+                  >
+                    今天
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tmr = addDays(today, 1);
+                      void updateItem(item.id, { startDate: tmr, dueDate: tmr });
+                    }}
+                    className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--accent)]"
+                  >
+                    明天
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void updateItem(item.id, { startDate: null, dueDate: null })}
+                    className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[var(--ink-muted)] hover:text-[var(--rose)]"
+                  >
+                    移入无日期
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Priority */}
+            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)]">
+                <Flag className="h-3.5 w-3.5" /> 优先级
+              </span>
+              <div className="flex gap-1.5">
+                {PRIORITIES.map((p) => {
+                  const selected = item.priority === p.value;
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => void updateItem(item.id, { priority: p.value })}
+                      className="rounded-xl px-3 py-1 font-medium transition"
+                      style={
+                        selected
+                          ? { backgroundColor: p.color, color: '#fff' }
+                          : { backgroundColor: 'var(--bg-subtle)', color: p.color }
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Recurrence toggle row */}
+            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)]">
+                <Repeat className="h-3.5 w-3.5" /> 周期
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRecurrence((v) => !v)}
+                className="w-fit rounded-xl bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] transition"
+              >
+                {item.recurrence ? formatRecurrenceSummary(item.recurrence) : '不重复 · 点击设置周期'}
+              </button>
+            </div>
+
+            {showRecurrence && (
+              <RecurrenceEditor
+                value={item.recurrence}
+                anchorDate={item.startDate ?? item.dueDate ?? today}
+                onChange={(rule) => void updateItem(item.id, { recurrence: rule })}
+              />
+            )}
+          </div>
+
+          {/* Sub-Tasks */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+              <CheckSquare className="h-3.5 w-3.5 text-[var(--sage)]" />
+              Sub-Tasks 子任务 ({itemSubtasks.filter((s) => s.isDone).length}/{itemSubtasks.length})
+            </div>
+            <div className="space-y-1.5">
+              {itemSubtasks.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="group flex items-center gap-2 rounded-xl bg-[var(--bg-subtle)]/50 px-3 py-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void toggleSubtask(sub)}
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                      sub.isDone
+                        ? 'border-[var(--sage)] bg-[var(--sage)] text-white'
+                        : 'border-[var(--border-strong)] bg-[var(--bg-card)]'
+                    }`}
+                  >
+                    {sub.isDone && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                  </button>
+                  <span
+                    className={`flex-1 text-sm ${
+                      sub.isDone ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {sub.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void deleteSubtask(sub)}
+                    className="opacity-60 hover:opacity-100 text-[var(--ink-muted)] hover:text-[var(--rose)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newSubtaskTitle.trim()) return;
+                void addSubtask(item.id, newSubtaskTitle);
+                setNewSubtaskTitle('');
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={newSubtaskTitle}
+                onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                placeholder="+ 添加子任务，回车确认..."
+                className="flex-1 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </form>
+          </div>
+
+          {/* Spacious Markdown Notes (live auto-saved) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--ink-primary)]">正文与备注</span>
+              <button
+                type="button"
+                onClick={() => setNotesPreview((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                {notesPreview ? (
+                  <>
+                    <Pencil className="h-3 w-3" /> 编辑
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3 w-3" /> 预览
+                  </>
+                )}
+              </button>
+            </div>
+            {notesPreview ? (
+              <div
+                onClick={() => setNotesPreview(false)}
+                className="min-h-[110px] cursor-text rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)] p-3.5"
+              >
+                <MarkdownView content={item.notesMd} />
+              </div>
+            ) : (
+              <textarea
+                rows={6}
+                value={item.notesMd}
+                onChange={(e) => void updateItem(item.id, { notesMd: e.target.value })}
+                placeholder="直接写下细节、金额、进展或链接（支持 Markdown，实时保存，随时 Ctrl+V 贴截图）..."
+                className="w-full rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)] p-3.5 text-sm leading-relaxed text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            )}
+          </div>
+
+          {/* Attachments */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                <Paperclip className="h-3.5 w-3.5 text-[var(--accent)]" />
+                图片与附件 ({itemAttachments.length})
+              </span>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {uploading ? '保存中...' : '添加'}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void handleFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+            </div>
+
+            {itemAttachments.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {itemAttachments.map((att) => {
+                  const isImage = att.mimeType.startsWith('image/');
+                  const url = blobUrls[att.sha256];
+                  return (
+                    <div
+                      key={att.id}
+                      className="overflow-hidden rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)]"
+                    >
+                      {isImage && url ? (
+                        <img
+                          src={url}
+                          alt={att.filename}
+                          onClick={() => setLightboxUrl(url)}
+                          className="h-24 w-full cursor-zoom-in object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-16 items-center justify-center bg-[var(--bg-subtle)]/50 text-[var(--ink-muted)]">
+                          <FileText className="h-6 w-6" />
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px]">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-[var(--ink-primary)]">{att.filename}</p>
+                          <p className="text-[var(--ink-muted)]">{formatBytes(att.sizeBytes)}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadAttachment(att)}
+                            className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                          >
+                            <Download className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteAttachment(att)}
+                            className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--rose)]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Recurring completion history */}
+          {item.recurrence && itemLogs.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                <History className="h-3.5 w-3.5 text-[var(--sage)]" />
+                历史打卡 ({itemLogs.length} 次)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {itemLogs.slice(0, 12).map((log) => (
+                  <span
+                    key={log.id}
+                    className="rounded-full bg-[var(--sage-soft)] px-2.5 py-0.5 text-xs text-[var(--sage)] tabular-nums"
+                  >
+                    ✓ {formatChineseDate(log.occurrenceDate, true)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+        >
+          <img
+            src={lightboxUrl}
+            alt="附件预览"
+            className="max-h-[90vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </>
+  );
+};

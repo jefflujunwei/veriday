@@ -1,0 +1,253 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CalendarArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Repeat,
+  Sparkles,
+  Sun,
+  UserRoundCheck,
+} from 'lucide-react';
+import {
+  buildDailyDigest,
+  formatChineseDate,
+  getCalendarDayMeta,
+  isItemDone,
+} from '@daybook/core';
+import { ItemRow } from '../components/ItemRow';
+import { QuickAddBar } from '../components/QuickAddBar';
+import { useDayBook } from '../store/DayBookContext';
+
+function getGreeting(): string {
+  const h = new Date().getHours();
+  if (h < 6) return '夜深了';
+  if (h < 12) return '早安';
+  if (h < 18) return '午安';
+  return '晚上好';
+}
+
+export const TodayView: React.FC = () => {
+  const {
+    today,
+    activeItems,
+    activeStatuses,
+    activeAreas,
+    activeProjects,
+    completionLogs,
+    postponeItemsBatchToTomorrow,
+  } = useDayBook();
+  const [showDone, setShowDone] = useState(false);
+
+  const meta = useMemo(() => getCalendarDayMeta(today), [today]);
+
+  const digest = useMemo(
+    () =>
+      buildDailyDigest({
+        items: activeItems,
+        statuses: activeStatuses,
+        areas: activeAreas,
+        projects: activeProjects,
+        completionLogs,
+        todayStr: today,
+      }),
+    [activeItems, activeStatuses, activeAreas, activeProjects, completionLogs, today],
+  );
+
+  const itemMap = useMemo(() => new Map(activeItems.map((i) => [i.id, i])), [activeItems]);
+  const statusMap = useMemo(() => new Map(activeStatuses.map((s) => [s.id, s])), [activeStatuses]);
+
+  const doneTodayItems = useMemo(() => {
+    const recurringDoneIds = new Set(
+      completionLogs
+        .filter((l) => !l.deletedAt && l.occurrenceDate === today)
+        .map((l) => l.itemId),
+    );
+    return activeItems.filter((it) => {
+      if (it.recurrence) return recurringDoneIds.has(it.id);
+      return isItemDone(it, statusMap) && it.completedAt?.slice(0, 10) === today;
+    });
+  }, [activeItems, completionLogs, statusMap, today]);
+
+  const overdueItems = digest.overdue.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const todayDueItems = digest.todayDue.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const todayRecurItems = digest.todayRecurring.map((e) => itemMap.get(e.itemId)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const delegatedItems = digest.delegatedActive
+    .map((e) => itemMap.get(e.itemId))
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  const unfinishedTodayBatch = useMemo(() => {
+    const map = new Map<string, (typeof overdueItems)[number]>();
+    for (const it of [...overdueItems, ...todayDueItems, ...todayRecurItems]) {
+      map.set(it.id, it);
+    }
+    return Array.from(map.values());
+  }, [overdueItems, todayDueItems, todayRecurItems]);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 pb-20 md:pb-8">
+      {/* Warm journal header */}
+      <header className="journal-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
+              <Sun className="h-3.5 w-3.5" />
+              {getGreeting()} · My Day 今日手账
+            </div>
+            <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
+              {formatChineseDate(today, true)}
+            </h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
+              <span>{meta.lunarFullText}</span>
+              {meta.solarTerm && (
+                <span className="rounded-full bg-[var(--amber-soft)] px-2 py-0.5 text-[var(--amber)] font-medium">
+                  节气 · {meta.solarTerm}
+                </span>
+              )}
+              {meta.festival && (
+                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[var(--accent)] font-medium">
+                  {meta.festival}
+                </span>
+              )}
+              {meta.holidayName && (
+                <span
+                  className={`rounded-full px-2 py-0.5 font-medium ${
+                    meta.isHolidayRest
+                      ? 'bg-[var(--sage-soft)] text-[var(--sage)]'
+                      : 'bg-[var(--rose-soft)] text-[var(--rose)]'
+                  }`}
+                >
+                  {meta.holidayName} {meta.isHolidayRest ? '休' : '调休班'}
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="rounded-2xl bg-[var(--bg-subtle)]/75 px-3.5 py-2">
+              <div className="text-lg font-bold text-[var(--accent)]">
+                {overdueItems.length + todayDueItems.length + todayRecurItems.length}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">今日待完成</div>
+            </div>
+            <div className="rounded-2xl bg-[var(--bg-subtle)]/75 px-3.5 py-2">
+              <div className="text-lg font-bold text-[var(--amber)]">{delegatedItems.length}</div>
+              <div className="text-[11px] text-[var(--ink-muted)]">交办待盯</div>
+            </div>
+            <div className="rounded-2xl bg-[var(--bg-subtle)]/75 px-3.5 py-2">
+              <div className="text-lg font-bold text-[var(--sage)]">{doneTodayItems.length}</div>
+              <div className="text-[11px] text-[var(--ink-muted)]">今日已完成</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Ultimate Brain My Day Wrap-up bar */}
+        {unfinishedTodayBatch.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-warm)] pt-3 text-xs">
+            <span className="text-[var(--ink-muted)]">
+              日终收尾：今日做不完的事可一键顺延到明天，清零收尾不焦虑
+            </span>
+            <button
+              type="button"
+              onClick={() => void postponeItemsBatchToTomorrow(unfinishedTodayBatch)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 py-1.5 font-medium text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] transition"
+            >
+              <CalendarArrowUp className="h-3.5 w-3.5" />
+              未完成一键顺延明天 ({unfinishedTodayBatch.length})
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* Quick capture for today */}
+      <QuickAddBar defaultDate={today} placeholder="记一件今天要做的事，或填「交办给」盯进度..." />
+
+      {/* Overdue section */}
+      {overdueItems.length > 0 && (
+        <section className="space-y-2.5">
+          <h2 className="flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-[var(--rose)]">
+            <AlertCircle className="h-3.5 w-3.5" />
+            逾期未完成 ({overdueItems.length})
+          </h2>
+          <div className="space-y-2">
+            {overdueItems.map((it) => (
+              <ItemRow key={it.id} item={it} showPostpone />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Today's due / spanning tasks */}
+      <section className="space-y-2.5">
+        <h2 className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--ink-secondary)]">
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+          今日事项 ({todayDueItems.length})
+        </h2>
+        {todayDueItems.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--border-warm)] px-4 py-6 text-center text-xs text-[var(--ink-muted)]">
+            今天还没有安排具体事项，可以在上方快速记一条。
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {todayDueItems.map((it) => (
+              <ItemRow key={it.id} item={it} showPostpone />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Today's recurring items */}
+      {todayRecurItems.length > 0 && (
+        <section className="space-y-2.5">
+          <h2 className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--ink-secondary)]">
+            <Repeat className="h-3.5 w-3.5 text-[var(--sage)]" />
+            今日周期例行 ({todayRecurItems.length})
+          </h2>
+          <div className="space-y-2">
+            {todayRecurItems.map((it) => (
+              <ItemRow key={it.id} item={it} occurrenceDate={today} showPostpone />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Active delegated items */}
+      {delegatedItems.length > 0 && (
+        <section className="space-y-2.5">
+          <h2 className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--accent)]">
+            <UserRoundCheck className="h-3.5 w-3.5" />
+            交办待盯结果 ({delegatedItems.length})
+          </h2>
+          <div className="space-y-2">
+            {delegatedItems.map((it) => (
+              <ItemRow key={`del_${it.id}`} item={it} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Completed today */}
+      {doneTodayItems.length > 0 && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowDone((v) => !v)}
+            className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--sage)] hover:opacity-80"
+          >
+            {showDone ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            今日已完成 ({doneTodayItems.length})
+          </button>
+          {showDone && (
+            <div className="space-y-2">
+              {doneTodayItems.map((it) => (
+                <ItemRow key={`done_${it.id}`} item={it} occurrenceDate={today} compact />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,17 @@
+services:
+  daybook-server:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    container_name: daybook-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - PORT=8787
+      - DATA_DIR=/data
+      - TZ=Asia/Shanghai
+      - AUTH_SECRET=${AUTH_SECRET:-change-me-to-a-long-random-token}
+      - MAX_BLOB_MB=20
+    volumes:
+      - ./daybook-data:/data

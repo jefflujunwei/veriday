@@ -1,0 +1,34 @@
+{
+  "name": "daybook-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "拾光 DayBook — 精简、本地优先、温暖轻手账风的个人日程/待办/交办/周期管理工具",
+  "workspaces": [
+    "packages/core",
+    "apps/server",
+    "apps/web",
+    "apps/desktop",
+    "apps/mobile"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev --workspace=@daybook/server",
+    "dev:web": "npm run dev --workspace=@daybook/web",
+    "dev:desktop": "npm run dev --workspace=@daybook/desktop",
+    "build:core": "npm run build --workspace=@daybook/core",
+    "build:server": "npm run build --workspace=@daybook/server",
+    "build:web": "npm run build --workspace=@daybook/web",
+    "build:desktop": "npm run build --workspace=@daybook/desktop",
+    "package:win": "npm run build:core && npm run build:web && npm run package --workspace=@daybook/desktop",
+    "build": "npm run build:core && npm run build:server && npm run build:web && npm run build:desktop",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspace=@daybook/core && npm run typecheck --workspace=@daybook/server && npm run typecheck --workspace=@daybook/web && npm run typecheck --workspace=@daybook/desktop",
+    "version:bump": "node scripts/bump-version.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

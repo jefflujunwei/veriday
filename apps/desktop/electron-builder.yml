@@ -1,0 +1,28 @@
+appId: app.daybook.local
+productName: 拾光 DayBook
+copyright: Copyright © 2026 DayBook
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: ../web/dist
+    to: web
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: daybook-v${version}-win-x64-setup.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 拾光 DayBook
+portable:
+  artifactName: daybook-v${version}-win-x64-portable.${ext}

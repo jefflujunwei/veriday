@@ -1,0 +1,1551 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AREA_COLOR_PRESETS,
+  DEFAULT_AREAS,
+  DEFAULT_SETTINGS,
+  DEFAULT_STATUSES,
+  STATUS_IDS,
+  addDays,
+  buildDailyDigest,
+  formatChineseDate,
+  getCalendarDayMeta,
+  getNextOccurrenceDate,
+  isItemDone,
+  newId,
+  nowIso,
+  resolveItemAreaId,
+  todayStr,
+  type AppSettings,
+  type Area,
+  type Attachment,
+  type BackupBundle,
+  type CompletionLog,
+  type Item,
+  type Priority,
+  type Project,
+  type RecurrenceRule,
+  type Status,
+  type Subtask,
+} from '@daybook/core';
+import {
+  computeSha256Hex,
+  createStorageAdapter,
+  type LocalSnapshot,
+  type StorageAdapter,
+  type SyncTableName,
+  type WidgetPayload,
+} from '../storage/adapter';
+import { downloadRemoteBlob, runFullSync, type SyncResult } from '../sync/syncEngine';
+
+export type SyncUiState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export interface CreateItemInput {
+  title?: string;
+  notesMd?: string;
+  statusId?: string;
+  priority?: Priority;
+  assignee?: string | null;
+  areaId?: string | null;
+  projectId?: string | null;
+  startDate?: string | null;
+  dueDate?: string | null;
+  recurrence?: RecurrenceRule | null;
+}
+
+export interface ContextMenuState {
+  item: Item;
+  occurrenceDate?: string;
+  x: number;
+  y: number;
+}
+
+export interface ToastNotice {
+  id: number;
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => Promise<void> | void;
+}
+
+interface DayBookContextValue {
+  ready: boolean;
+  isDarkTheme: boolean;
+  adapterKind: StorageAdapter['kind'];
+  today: string;
+  statuses: Status[];
+  activeStatuses: Status[];
+  areas: Area[];
+  activeAreas: Area[];
+  projects: Project[];
+  activeProjects: Project[];
+  archivedProjects: Project[];
+  deletedProjects: Project[];
+  items: Item[];
+  /** Non-deleted AND non-archived items shown across active workspaces */
+  activeItems: Item[];
+  /** Non-deleted AND archived items shown in Archive view */
+  archivedItems: Item[];
+  /** Soft-deleted items shown in Trash view (recoverable) */
+  deletedItems: Item[];
+  /** All non-deleted items (active + archived), used for historical Review & Heatmap */
+  nonDeletedItems: Item[];
+  subtasks: Subtask[];
+  completionLogs: CompletionLog[];
+  attachments: Attachment[];
+  settings: AppSettings;
+  assigneesHistory: string[];
+  syncState: SyncUiState;
+  syncMessage: string;
+  dirtyCount: number;
+  selectedItemId: string | null;
+  isDraftOpen: boolean;
+  contextMenu: ContextMenuState | null;
+  setContextMenu: (menu: ContextMenuState | null) => void;
+  toast: ToastNotice | null;
+  showToast: (message: string, opts?: { undoLabel?: string; onUndo?: () => Promise<void> | void }) => void;
+  dismissToast: () => void;
+  openItemDrawer: (id: string) => void;
+  openNewItemDrawer: (defaults?: CreateItemInput) => Promise<Item>;
+  closeItemDrawer: () => Promise<void>;
+  getEffectiveArea: (item: Pick<Item, 'areaId' | 'projectId'>) => Area | null;
+  getAreaCardSurface: (area: Area | null) => { bg: string; border: string; accent: string };
+  createItem: (input: CreateItemInput) => Promise<Item>;
+  updateItem: (id: string, patch: Partial<Item>) => Promise<void>;
+  archiveItem: (id: string) => Promise<void>;
+  unarchiveItem: (id: string) => Promise<void>;
+  archiveAllDoneItems: () => Promise<void>;
+  deleteItem: (id: string) => Promise<void>;
+  restoreItem: (id: string) => Promise<void>;
+  permanentlyDeleteItem: (id: string) => Promise<void>;
+  toggleItemComplete: (item: Item, occurrenceDate?: string, note?: string | null) => Promise<void>;
+  postponeItemToTomorrow: (item: Item) => Promise<void>;
+  postponeItemsBatchToTomorrow: (itemsToMove: Item[]) => Promise<void>;
+  addSubtask: (itemId: string, title: string) => Promise<void>;
+  toggleSubtask: (subtask: Subtask) => Promise<void>;
+  deleteSubtask: (subtask: Subtask) => Promise<void>;
+  addAttachment: (itemId: string, file: File) => Promise<Attachment>;
+  deleteAttachment: (att: Attachment) => Promise<void>;
+  getAttachmentBlobUrl: (att: Attachment) => Promise<string | null>;
+  upsertStatus: (status: Partial<Status> & { name: string }) => Promise<void>;
+  deleteStatus: (status: Status) => Promise<void>;
+  upsertArea: (area: Partial<Area> & { name: string }) => Promise<void>;
+  deleteArea: (area: Area) => Promise<void>;
+  upsertProject: (project: Partial<Project> & { name: string }) => Promise<Project>;
+  archiveProject: (project: Project) => Promise<void>;
+  unarchiveProject: (project: Project) => Promise<void>;
+  deleteProject: (project: Project) => Promise<void>;
+  restoreProject: (id: string) => Promise<void>;
+  permanentlyDeleteProject: (id: string) => Promise<void>;
+  emptyTrash: () => Promise<void>;
+  restoreAllTrash: () => Promise<void>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  triggerSyncNow: () => Promise<SyncResult>;
+  exportBackupJson: () => string;
+  importBackupJson: (jsonText: string) => Promise<void>;
+  reloadFromStorage: () => Promise<void>;
+}
+
+const DayBookContext = createContext<DayBookContextValue | null>(null);
+
+function buildStarterData(today: string): { projects: Project[]; items: Item[] } {
+  const now = nowIso();
+  const projWorkId = newId('proj');
+  const projLifeId = newId('proj');
+
+  const projects: Project[] = [
+    {
+      id: projWorkId,
+      name: '年底合同与交付',
+      areaId: 'area_work',
+      status: 'active',
+      targetDate: addDays(today, 18),
+      notesMd: '归集所有采购/运维合同审批与付款跟进。',
+      sortOrder: 0,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+    {
+      id: projLifeId,
+      name: '年底生活与家庭筹备',
+      areaId: 'area_life',
+      status: 'active',
+      targetDate: addDays(today, 30),
+      notesMd: '',
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+  ];
+
+  const items: Item[] = [
+    {
+      id: newId('item'),
+      title: '服务器采购合同',
+      notesMd: '双击卡片可直接编辑，右键卡片可秒改状态、切换领域底色或设优先级。',
+      statusId: STATUS_IDS.DELEGATED,
+      priority: 'high',
+      assignee: '张三',
+      areaId: 'area_work',
+      projectId: projWorkId,
+      startDate: today,
+      dueDate: today,
+      recurrence: null,
+      nextOccurrenceDate: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+    {
+      id: newId('item'),
+      title: '月薪核对与储蓄分配',
+      notesMd: '示例财务领域卡片（紫色柔和底色）——每月固定日期自动出现在月历。',
+      statusId: STATUS_IDS.TODO,
+      priority: 'medium',
+      assignee: null,
+      areaId: 'area_finance',
+      projectId: null,
+      startDate: addDays(today, -2),
+      dueDate: addDays(today, -2),
+      recurrence: { mode: 'fixed_solar', freq: 'monthly', interval: 1, dayOfMonth: 10 },
+      nextOccurrenceDate: getNextOccurrenceDate(
+        { mode: 'fixed_solar', freq: 'monthly', interval: 1, dayOfMonth: 10 },
+        today,
+        today,
+        true,
+      ),
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+    {
+      id: newId('item'),
+      title: '每周一、三、五晚间运动',
+      notesMd: '健康领域周期卡片，打卡记录将自动点亮复盘热力图。',
+      statusId: STATUS_IDS.TODO,
+      priority: 'low',
+      assignee: null,
+      areaId: 'area_health',
+      projectId: null,
+      startDate: today,
+      dueDate: null,
+      recurrence: { mode: 'fixed_solar', freq: 'weekly', interval: 1, byWeekday: [1, 3, 5] },
+      nextOccurrenceDate: getNextOccurrenceDate(
+        { mode: 'fixed_solar', freq: 'weekly', interval: 1, byWeekday: [1, 3, 5] },
+        today,
+        today,
+        true,
+      ),
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+    {
+      id: newId('item'),
+      title: '整理年底家庭体检预约名单',
+      notesMd: '',
+      statusId: STATUS_IDS.DOING,
+      priority: 'none',
+      assignee: null,
+      areaId: 'area_life',
+      projectId: projLifeId,
+      startDate: addDays(today, 1),
+      dueDate: addDays(today, 1),
+      recurrence: null,
+      nextOccurrenceDate: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+    {
+      id: newId('item'),
+      title: '挑一本年底要读的书（无日期收件箱示例）',
+      notesMd: '点击日历顶部的「无日期」即可随时查看或拖入具体某一天。',
+      statusId: STATUS_IDS.TODO,
+      priority: 'none',
+      assignee: null,
+      areaId: 'area_study',
+      projectId: null,
+      startDate: null,
+      dueDate: null,
+      recurrence: null,
+      nextOccurrenceDate: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    },
+  ];
+
+  return { projects, items };
+}
+
+function readImageDimensions(file: File): Promise<{ width: number; height: number } | null> {
+  if (!file.type.startsWith('image/')) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const adapterRef = useRef<StorageAdapter | null>(null);
+  if (!adapterRef.current) adapterRef.current = createStorageAdapter();
+  const adapter = adapterRef.current;
+
+  const [ready, setReady] = useState(false);
+  const [isDarkTheme, setIsDarkTheme] = useState(false);
+  const [today, setToday] = useState(() => todayStr());
+  const [statuses, setStatuses] = useState<Status[]>(DEFAULT_STATUSES);
+  const [areas, setAreas] = useState<Area[]>(DEFAULT_AREAS);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const [completionLogs, setCompletionLogs] = useState<CompletionLog[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [dirtyKeys, setDirtyKeys] = useState<string[]>([]);
+  const [syncState, setSyncState] = useState<SyncUiState>('local');
+  const [syncMessage, setSyncMessage] = useState('仅本地存储');
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [draftItemId, setDraftItemId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, opts?: { undoLabel?: string; onUndo?: () => Promise<void> | void }) => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      setToast({
+        id: Date.now(),
+        message,
+        undoLabel: opts?.undoLabel,
+        onUndo: opts?.onUndo,
+      });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, 4500);
+    },
+    [],
+  );
+
+  const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const syncTimerRef = useRef<number | null>(null);
+  const syncingRef = useRef(false);
+
+  const snapshotRef = useRef<LocalSnapshot>({
+    statuses,
+    areas,
+    projects,
+    items,
+    subtasks,
+    completionLogs,
+    attachments,
+    settings,
+    dirtyKeys,
+    seeded: true,
+  });
+  snapshotRef.current = {
+    statuses,
+    areas,
+    projects,
+    items,
+    subtasks,
+    completionLogs,
+    attachments,
+    settings,
+    dirtyKeys,
+    seeded: true,
+  };
+
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      const next = todayStr();
+      setToday((prev) => (prev === next ? prev : next));
+    }, 60_000);
+    return () => window.clearInterval(iv);
+  }, []);
+
+  useEffect(() => {
+    const apply = () => {
+      const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const dark =
+        settings.themeMode === 'dark' || (settings.themeMode === 'system' && prefersDark);
+      setIsDarkTheme(dark);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', dark ? '#1C1916' : '#FAF7F2');
+    };
+    apply();
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    mq?.addEventListener?.('change', apply);
+    return () => mq?.removeEventListener?.('change', apply);
+  }, [settings.themeMode]);
+
+  const applySnapshot = useCallback((snap: LocalSnapshot) => {
+    setStatuses(snap.statuses.length ? snap.statuses : DEFAULT_STATUSES);
+    setAreas(snap.areas.length ? snap.areas : DEFAULT_AREAS);
+    setProjects(snap.projects ?? []);
+    setItems(snap.items);
+    setSubtasks(snap.subtasks);
+    setCompletionLogs(snap.completionLogs);
+    setAttachments(snap.attachments);
+    setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
+    setDirtyKeys(snap.dirtyKeys);
+    if (!snap.settings.syncServerUrl?.trim()) {
+      setSyncState('local');
+      setSyncMessage('仅本地存储');
+    } else if (snap.dirtyKeys.length > 0) {
+      setSyncState('offline');
+      setSyncMessage(`待同步 ${snap.dirtyKeys.length} 项`);
+    } else {
+      setSyncState('synced');
+      setSyncMessage('已同步');
+    }
+  }, []);
+
+  const reloadFromStorage = useCallback(async () => {
+    const snap = await adapter.loadSnapshot();
+    applySnapshot(snap);
+  }, [adapter, applySnapshot]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      await adapter.init();
+      const snap = await adapter.loadSnapshot();
+      if (cancelled) return;
+
+      if (!snap.seeded && snap.items.length === 0) {
+        const starter = buildStarterData(todayStr());
+        for (const p of starter.projects) await adapter.saveRecord('projects', p, true);
+        for (const it of starter.items) await adapter.saveRecord('items', it, true);
+        await adapter.markSeeded();
+        const fresh = await adapter.loadSnapshot();
+        if (!cancelled) applySnapshot(fresh);
+      } else {
+        applySnapshot(snap);
+      }
+      if (!cancelled) setReady(true);
+    })();
+
+    const unsubDesktop = window.daybookDesktop?.onExternalChange?.(() => {
+      void reloadFromStorage();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubDesktop?.();
+    };
+  }, [adapter, applySnapshot, reloadFromStorage]);
+
+  const triggerSyncNow = useCallback(async (): Promise<SyncResult> => {
+    if (syncingRef.current) {
+      return {
+        ok: true,
+        pushedCount: 0,
+        pulledCount: 0,
+        uploadedBlobs: 0,
+        conflictItemIds: [],
+        latestSeq: snapshotRef.current.settings.lastServerSeq,
+      };
+    }
+    const currentSnap = await adapter.loadSnapshot();
+    if (!currentSnap.settings.syncServerUrl.trim()) {
+      setSyncState('local');
+      setSyncMessage('未配置同步服务端');
+      return {
+        ok: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        uploadedBlobs: 0,
+        conflictItemIds: [],
+        latestSeq: currentSnap.settings.lastServerSeq,
+        error: '未配置同步服务端',
+      };
+    }
+
+    syncingRef.current = true;
+    setSyncState('syncing');
+    setSyncMessage('正在同步...');
+    try {
+      const res = await runFullSync(adapter, currentSnap);
+      const updatedSnap = await adapter.loadSnapshot();
+      applySnapshot(updatedSnap);
+      if (res.ok) {
+        setSyncState('synced');
+        setSyncMessage(
+          res.conflictItemIds.length > 0
+            ? `已同步（${res.conflictItemIds.length} 条备注冲突已自动保留双版本）`
+            : '双端已同步',
+        );
+      } else {
+        setSyncState(navigator.onLine ? 'error' : 'offline');
+        setSyncMessage(res.error ?? '同步失败');
+      }
+      return res;
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [adapter, applySnapshot]);
+
+  const scheduleDebouncedSync = useCallback(() => {
+    if (!snapshotRef.current.settings.syncServerUrl.trim()) return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      void triggerSyncNow();
+    }, 1500);
+  }, [triggerSyncNow]);
+
+  useEffect(() => {
+    if (!ready || !settings.syncServerUrl.trim()) return;
+    void triggerSyncNow();
+    const onFocus = () => void triggerSyncNow();
+    window.addEventListener('focus', onFocus);
+    const iv = window.setInterval(() => {
+      if (navigator.onLine) void triggerSyncNow();
+    }, 5 * 60_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(iv);
+    };
+  }, [ready, settings.syncServerUrl, triggerSyncNow]);
+
+  const persistRecord = useCallback(
+    async <T extends { id: string }>(table: SyncTableName, record: T) => {
+      await adapter.saveRecord(table, record, true);
+      setDirtyKeys((prev) => {
+        const key = `${table}:${record.id}`;
+        return prev.includes(key) ? prev : [...prev, key];
+      });
+      scheduleDebouncedSync();
+    },
+    [adapter, scheduleDebouncedSync],
+  );
+
+  const createItem = useCallback(
+    async (input: CreateItemInput): Promise<Item> => {
+      const now = nowIso();
+      const baseAnchor = input.startDate ?? input.dueDate ?? today;
+      const nextOccurrenceDate = input.recurrence
+        ? getNextOccurrenceDate(input.recurrence, baseAnchor, baseAnchor, true)
+        : null;
+
+      let resolvedAreaId = input.areaId ?? null;
+      if (!resolvedAreaId && input.projectId) {
+        resolvedAreaId =
+          snapshotRef.current.projects.find((p) => p.id === input.projectId)?.areaId ?? null;
+      }
+
+      const item: Item = {
+        id: newId('item'),
+        title: (input.title ?? '').trim(),
+        notesMd: input.notesMd ?? '',
+        statusId: input.statusId ?? STATUS_IDS.TODO,
+        priority: input.priority ?? 'none',
+        assignee: input.assignee?.trim() ? input.assignee.trim() : null,
+        areaId: resolvedAreaId,
+        projectId: input.projectId ?? null,
+        startDate: input.startDate ?? null,
+        dueDate: input.dueDate ?? null,
+        recurrence: input.recurrence ?? null,
+        nextOccurrenceDate,
+        completedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+      };
+
+      setItems((prev) => [item, ...prev]);
+      await persistRecord('items', item);
+      return item;
+    },
+    [persistRecord, today],
+  );
+
+  const discardEmptyDraftIfNeeded = useCallback(
+    async (targetId: string | null) => {
+      if (!targetId) return;
+      const target = snapshotRef.current.items.find((i) => i.id === targetId);
+      if (!target || target.deletedAt) return;
+      const hasSubtasks = snapshotRef.current.subtasks.some(
+        (s) => !s.deletedAt && s.itemId === targetId,
+      );
+      const hasAttachments = snapshotRef.current.attachments.some(
+        (a) => !a.deletedAt && a.itemId === targetId,
+      );
+      if (!target.title.trim() && !target.notesMd.trim() && !hasSubtasks && !hasAttachments) {
+        // Silently remove untouched blank draft so closing drawer leaves calendar pristine
+        setItems((prev) => prev.filter((i) => i.id !== targetId));
+        if (adapter.deleteRecordHard) {
+          await adapter.deleteRecordHard('items', targetId);
+        } else {
+          const deleted: Item = { ...target, deletedAt: nowIso(), updatedAt: nowIso() };
+          await adapter.saveRecord('items', deleted, false);
+        }
+      }
+    },
+    [adapter],
+  );
+
+  const openItemDrawer = useCallback(
+    (id: string) => {
+      if (draftItemId && draftItemId !== id) {
+        void discardEmptyDraftIfNeeded(draftItemId);
+        setDraftItemId(null);
+      }
+      setSelectedItemId(id);
+    },
+    [discardEmptyDraftIfNeeded, draftItemId],
+  );
+
+  const openNewItemDrawer = useCallback(
+    async (defaults: CreateItemInput = {}): Promise<Item> => {
+      if (draftItemId) {
+        await discardEmptyDraftIfNeeded(draftItemId);
+      }
+      const created = await createItem({
+        title: '',
+        statusId: STATUS_IDS.TODO,
+        ...defaults,
+      });
+      setDraftItemId(created.id);
+      setSelectedItemId(created.id);
+      return created;
+    },
+    [createItem, discardEmptyDraftIfNeeded, draftItemId],
+  );
+
+  const closeItemDrawer = useCallback(async () => {
+    const closingId = selectedItemId;
+    setSelectedItemId(null);
+    setDraftItemId(null);
+    if (closingId) {
+      await discardEmptyDraftIfNeeded(closingId);
+    }
+  }, [discardEmptyDraftIfNeeded, selectedItemId]);
+
+  const updateItem = useCallback(
+    async (id: string, patch: Partial<Item>) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing) return;
+
+      const nextPatch = { ...patch };
+
+      // Single-area Ultimate Brain invariant: picking a Project aligns the item's single Area
+      if ('projectId' in patch && patch.projectId) {
+        const proj = snapshotRef.current.projects.find((p) => p.id === patch.projectId);
+        if (proj?.areaId && !('areaId' in patch)) {
+          nextPatch.areaId = proj.areaId;
+        }
+      }
+      // Changing Area explicitly clears Project if that Project belongs to a different Area
+      if ('areaId' in patch && !('projectId' in patch) && existing.projectId) {
+        const curProj = snapshotRef.current.projects.find((p) => p.id === existing.projectId);
+        if (curProj?.areaId && curProj.areaId !== patch.areaId) {
+          nextPatch.projectId = null;
+        }
+      }
+
+      const merged: Item = {
+        ...existing,
+        ...nextPatch,
+        updatedAt: nowIso(),
+      };
+
+      if ('recurrence' in nextPatch || 'startDate' in nextPatch || 'dueDate' in nextPatch) {
+        if (merged.recurrence) {
+          const anchor = merged.startDate ?? merged.dueDate ?? today;
+          merged.nextOccurrenceDate =
+            nextPatch.nextOccurrenceDate !== undefined
+              ? nextPatch.nextOccurrenceDate
+              : getNextOccurrenceDate(merged.recurrence, anchor, anchor, true);
+        } else {
+          merged.nextOccurrenceDate = null;
+        }
+      }
+
+      if ('statusId' in nextPatch && !merged.recurrence) {
+        const statusMap = new Map(snapshotRef.current.statuses.map((s) => [s.id, s]));
+        if (isItemDone(merged, statusMap)) {
+          merged.completedAt = merged.completedAt ?? nowIso();
+        } else {
+          merged.completedAt = null;
+        }
+      }
+
+      setItems((prev) => prev.map((it) => (it.id === id ? merged : it)));
+      await persistRecord('items', merged);
+    },
+    [persistRecord, today],
+  );
+
+  const unarchiveItem = useCallback(
+    async (id: string) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing) return;
+      const restored: Item = { ...existing, archivedAt: null, updatedAt: nowIso() };
+      setItems((prev) => prev.map((it) => (it.id === id ? restored : it)));
+      await persistRecord('items', restored);
+      showToast(`已将「${existing.title || '事项'}」移回活跃工作区`);
+    },
+    [persistRecord, showToast],
+  );
+
+  const archiveItem = useCallback(
+    async (id: string) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing) return;
+      const now = nowIso();
+      const archived: Item = { ...existing, archivedAt: now, updatedAt: now };
+      setItems((prev) => prev.map((it) => (it.id === id ? archived : it)));
+      if (selectedItemId === id) {
+        setSelectedItemId(null);
+        setDraftItemId(null);
+      }
+      await persistRecord('items', archived);
+      showToast(`已归档「${existing.title || '事项'}」`, {
+        undoLabel: '撤销',
+        onUndo: () => unarchiveItem(id),
+      });
+    },
+    [persistRecord, selectedItemId, showToast, unarchiveItem],
+  );
+
+  const archiveAllDoneItems = useCallback(async () => {
+    const statusMap = new Map(snapshotRef.current.statuses.map((s) => [s.id, s]));
+    const targets = snapshotRef.current.items.filter(
+      (it) => !it.deletedAt && !it.archivedAt && !it.recurrence && isItemDone(it, statusMap),
+    );
+    if (targets.length === 0) {
+      showToast('目前没有可归档的已完成事项');
+      return;
+    }
+    const now = nowIso();
+    const idSet = new Set(targets.map((t) => t.id));
+    setItems((prev) =>
+      prev.map((it) => (idSet.has(it.id) ? { ...it, archivedAt: now, updatedAt: now } : it)),
+    );
+    for (const t of targets) {
+      await persistRecord('items', { ...t, archivedAt: now, updatedAt: now });
+    }
+    showToast(`已一键归档 ${targets.length} 项已完成事项`, {
+      undoLabel: '撤销',
+      onUndo: async () => {
+        const undoNow = nowIso();
+        setItems((prev) =>
+          prev.map((it) =>
+            idSet.has(it.id) ? { ...it, archivedAt: null, updatedAt: undoNow } : it,
+          ),
+        );
+        for (const t of targets) {
+          await persistRecord('items', { ...t, archivedAt: null, updatedAt: undoNow });
+        }
+      },
+    });
+  }, [persistRecord, showToast]);
+
+  const restoreItem = useCallback(
+    async (id: string) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing) return;
+      const restored: Item = { ...existing, deletedAt: null, updatedAt: nowIso() };
+      setItems((prev) => prev.map((it) => (it.id === id ? restored : it)));
+      await persistRecord('items', restored);
+      showToast(`已恢复「${existing.title || '事项'}」`);
+    },
+    [persistRecord, showToast],
+  );
+
+  const permanentlyDeleteItem = useCallback(
+    async (id: string) => {
+      setItems((prev) => prev.filter((it) => it.id !== id));
+      if (selectedItemId === id) {
+        setSelectedItemId(null);
+        setDraftItemId(null);
+      }
+      if (adapter.deleteRecordHard) {
+        await adapter.deleteRecordHard('items', id);
+      }
+      showToast('已彻底清除该事项');
+    },
+    [adapter, selectedItemId, showToast],
+  );
+
+  const deleteItem = useCallback(
+    async (id: string) => {
+      const existing = snapshotRef.current.items.find((i) => i.id === id);
+      if (!existing) return;
+      const deleted: Item = { ...existing, deletedAt: nowIso(), updatedAt: nowIso() };
+      setItems((prev) => prev.map((it) => (it.id === id ? deleted : it)));
+      if (selectedItemId === id) {
+        setSelectedItemId(null);
+        setDraftItemId(null);
+      }
+      await persistRecord('items', deleted);
+      showToast(`已移入回收站「${existing.title || '未命名事项'}」`, {
+        undoLabel: '撤销删除',
+        onUndo: () => restoreItem(id),
+      });
+    },
+    [persistRecord, restoreItem, selectedItemId, showToast],
+  );
+
+  const toggleItemComplete = useCallback(
+    async (item: Item, occurrenceDate?: string, note: string | null = null) => {
+      const now = nowIso();
+      if (item.recurrence) {
+        const occ = occurrenceDate ?? item.nextOccurrenceDate ?? today;
+        const existingLog = snapshotRef.current.completionLogs.find(
+          (l) => !l.deletedAt && l.itemId === item.id && l.occurrenceDate === occ,
+        );
+
+        if (existingLog) {
+          const removed: CompletionLog = { ...existingLog, deletedAt: now, updatedAt: now };
+          setCompletionLogs((prev) => prev.map((l) => (l.id === removed.id ? removed : l)));
+          await persistRecord('completionLogs', removed);
+          await updateItem(item.id, { nextOccurrenceDate: occ });
+          showToast(`已取消「${item.title}」本次打卡`);
+        } else {
+          const log: CompletionLog = {
+            id: newId('log'),
+            itemId: item.id,
+            occurrenceDate: occ,
+            completedAt: now,
+            note,
+            updatedAt: now,
+            deletedAt: null,
+          };
+          setCompletionLogs((prev) => [log, ...prev]);
+          await persistRecord('completionLogs', log);
+          const anchor = item.startDate ?? item.dueDate ?? occ;
+          const baseFrom = item.recurrence.mode === 'after_completion' ? today : occ;
+          const nextOcc = getNextOccurrenceDate(item.recurrence, baseFrom, anchor, false);
+          await updateItem(item.id, { nextOccurrenceDate: nextOcc });
+          showToast(
+            nextOcc
+              ? `✓ 已打卡！下次自动排期至 ${formatChineseDate(nextOcc)}`
+              : `✓ 已打卡「${item.title}」`,
+            {
+              undoLabel: '撤销',
+              onUndo: async () => {
+                const undoNow = nowIso();
+                const undone: CompletionLog = { ...log, deletedAt: undoNow, updatedAt: undoNow };
+                setCompletionLogs((prev) => prev.map((l) => (l.id === undone.id ? undone : l)));
+                await persistRecord('completionLogs', undone);
+                await updateItem(item.id, { nextOccurrenceDate: occ });
+              },
+            },
+          );
+        }
+        return;
+      }
+
+      const statusMap = new Map(snapshotRef.current.statuses.map((s) => [s.id, s]));
+      const prevStatusId = item.statusId;
+      const prevCompletedAt = item.completedAt;
+      if (isItemDone(item, statusMap)) {
+        await updateItem(item.id, { statusId: STATUS_IDS.TODO, completedAt: null });
+      } else {
+        await updateItem(item.id, { statusId: STATUS_IDS.DONE, completedAt: now });
+        showToast(`✓ 已完成「${item.title || '事项'}」`, {
+          undoLabel: '撤销',
+          onUndo: () => updateItem(item.id, { statusId: prevStatusId, completedAt: prevCompletedAt }),
+        });
+      }
+    },
+    [persistRecord, showToast, today, updateItem],
+  );
+
+  const postponeItemToTomorrow = useCallback(
+    async (item: Item) => {
+      const tomorrow = addDays(today, 1);
+      const prevStart = item.startDate;
+      const prevDue = item.dueDate;
+      const prevNext = item.nextOccurrenceDate;
+      if (item.recurrence) {
+        await updateItem(item.id, { nextOccurrenceDate: tomorrow });
+      } else {
+        const nextStart =
+          item.startDate && item.dueDate && item.startDate < item.dueDate
+            ? item.startDate
+            : tomorrow;
+        await updateItem(item.id, { startDate: nextStart, dueDate: tomorrow });
+      }
+      showToast(`已顺延「${item.title}」至明天`, {
+        undoLabel: '撤销',
+        onUndo: () =>
+          updateItem(item.id, {
+            startDate: prevStart,
+            dueDate: prevDue,
+            nextOccurrenceDate: prevNext,
+          }),
+      });
+    },
+    [showToast, today, updateItem],
+  );
+
+  const postponeItemsBatchToTomorrow = useCallback(
+    async (itemsToMove: Item[]) => {
+      if (itemsToMove.length === 0) return;
+      const tomorrow = addDays(today, 1);
+      const snapshots = itemsToMove.map((it) => ({
+        id: it.id,
+        startDate: it.startDate,
+        dueDate: it.dueDate,
+        nextOccurrenceDate: it.nextOccurrenceDate,
+      }));
+      for (const item of itemsToMove) {
+        if (item.recurrence) {
+          await updateItem(item.id, { nextOccurrenceDate: tomorrow });
+        } else {
+          const nextStart =
+            item.startDate && item.dueDate && item.startDate < item.dueDate
+              ? item.startDate
+              : tomorrow;
+          await updateItem(item.id, { startDate: nextStart, dueDate: tomorrow });
+        }
+      }
+      showToast(`已将 ${itemsToMove.length} 项未完成事项顺延至明天`, {
+        undoLabel: '撤销',
+        onUndo: async () => {
+          for (const s of snapshots) {
+            await updateItem(s.id, {
+              startDate: s.startDate,
+              dueDate: s.dueDate,
+              nextOccurrenceDate: s.nextOccurrenceDate,
+            });
+          }
+        },
+      });
+    },
+    [showToast, today, updateItem],
+  );
+
+  // Android widget bi-directional sync
+  useEffect(() => {
+    if (!ready || !adapter.consumeNativeWidgetChecks) return;
+    const drain = async () => {
+      const checks = await adapter.consumeNativeWidgetChecks!();
+      if (!checks.length) return;
+      for (const c of checks) {
+        const found = snapshotRef.current.items.find((it) => it.id === c.itemId && !it.deletedAt);
+        if (found) await toggleItemComplete(found, c.occurrenceDate);
+      }
+    };
+    void drain();
+    window.addEventListener('focus', drain);
+    return () => window.removeEventListener('focus', drain);
+  }, [ready, adapter, toggleItemComplete]);
+
+  useEffect(() => {
+    if (!ready || !adapter.syncNativeWidget) return;
+    const digest = buildDailyDigest({
+      items,
+      statuses,
+      areas,
+      projects,
+      completionLogs,
+      todayStr: today,
+    });
+    const areaMap = new Map(areas.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
+    const projectMap = new Map(projects.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+    const itemMap = new Map(items.map((it) => [it.id, it]));
+    const meta = getCalendarDayMeta(today);
+
+    const mergedEntries = [
+      ...digest.overdue.map((e) => ({ ...e, isOverdue: true })),
+      ...digest.todayDue.map((e) => ({ ...e, isOverdue: false })),
+      ...digest.todayRecurring.map((e) => ({ ...e, isOverdue: false })),
+    ];
+
+    const seen = new Set<string>();
+    const widgetItems: WidgetPayload['items'] = [];
+    for (const entry of mergedEntries) {
+      if (seen.has(entry.itemId)) continue;
+      seen.add(entry.itemId);
+      const raw = itemMap.get(entry.itemId);
+      const effAreaId = raw ? resolveItemAreaId(raw, projectMap) : null;
+      const area = effAreaId ? areaMap.get(effAreaId) : undefined;
+      const parts: string[] = [];
+      if (entry.isOverdue) parts.push(`逾期 ${entry.overdueDays} 天`);
+      if (entry.assignee) parts.push(`交办·${entry.assignee}`);
+      if (entry.recurrenceLabel) parts.push(entry.recurrenceLabel);
+      if (entry.areaName) parts.push(entry.areaName);
+
+      widgetItems.push({
+        id: entry.itemId,
+        title: entry.title,
+        tagColor: area?.color ?? '#C96A4B',
+        subtitle: parts.join(' · '),
+        isRecurring: entry.isRecurring,
+        isOverdue: entry.isOverdue,
+        occurrenceDate: entry.dueDate ?? today,
+      });
+    }
+
+    void adapter.syncNativeWidget({
+      dateStr: today,
+      dateLabel: formatChineseDate(today),
+      lunarLabel: meta.lunarFullText,
+      items: widgetItems.slice(0, 15),
+    });
+  }, [ready, adapter, items, statuses, areas, projects, completionLogs, today]);
+
+  const addSubtask = useCallback(
+    async (itemId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const siblings = snapshotRef.current.subtasks.filter(
+        (s) => s.itemId === itemId && !s.deletedAt,
+      );
+      const sub: Subtask = {
+        id: newId('sub'),
+        itemId,
+        title: trimmed,
+        isDone: false,
+        sortOrder: siblings.length,
+        updatedAt: nowIso(),
+        deletedAt: null,
+      };
+      setSubtasks((prev) => [...prev, sub]);
+      await persistRecord('subtasks', sub);
+    },
+    [persistRecord],
+  );
+
+  const toggleSubtask = useCallback(
+    async (subtask: Subtask) => {
+      const updated: Subtask = { ...subtask, isDone: !subtask.isDone, updatedAt: nowIso() };
+      setSubtasks((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      await persistRecord('subtasks', updated);
+    },
+    [persistRecord],
+  );
+
+  const deleteSubtask = useCallback(
+    async (subtask: Subtask) => {
+      const now = nowIso();
+      const removed: Subtask = { ...subtask, deletedAt: now, updatedAt: now };
+      setSubtasks((prev) => prev.map((s) => (s.id === removed.id ? removed : s)));
+      await persistRecord('subtasks', removed);
+    },
+    [persistRecord],
+  );
+
+  const addAttachment = useCallback(
+    async (itemId: string, file: File): Promise<Attachment> => {
+      const buf = await file.arrayBuffer();
+      const sha256 = await computeSha256Hex(buf);
+      const dims = await readImageDimensions(file);
+      await adapter.putBlob(sha256, file);
+      const now = nowIso();
+      const att: Attachment = {
+        id: newId('att'),
+        itemId,
+        sha256,
+        filename: file.name || `附件-${now.slice(11, 19).replace(/:/g, '')}`,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        width: dims?.width ?? null,
+        height: dims?.height ?? null,
+        uploadState: 'local_only',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      setAttachments((prev) => [...prev, att]);
+      await persistRecord('attachments', att);
+      return att;
+    },
+    [adapter, persistRecord],
+  );
+
+  const deleteAttachment = useCallback(
+    async (att: Attachment) => {
+      const now = nowIso();
+      const removed: Attachment = { ...att, deletedAt: now, updatedAt: now };
+      setAttachments((prev) => prev.map((a) => (a.id === removed.id ? removed : a)));
+      await persistRecord('attachments', removed);
+    },
+    [persistRecord],
+  );
+
+  const getAttachmentBlobUrl = useCallback(
+    async (att: Attachment): Promise<string | null> => {
+      const cached = blobUrlCacheRef.current.get(att.sha256);
+      if (cached) return cached;
+      const blob = await downloadRemoteBlob(
+        adapter,
+        snapshotRef.current.settings,
+        att.sha256,
+        att.mimeType,
+      );
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      blobUrlCacheRef.current.set(att.sha256, url);
+      return url;
+    },
+    [adapter],
+  );
+
+  const upsertStatus = useCallback(
+    async (input: Partial<Status> & { name: string }) => {
+      const existing = input.id
+        ? snapshotRef.current.statuses.find((s) => s.id === input.id)
+        : undefined;
+      const next: Status = {
+        id: existing?.id ?? newId('status'),
+        name: input.name.trim(),
+        groupType: input.groupType ?? existing?.groupType ?? 'active',
+        color: input.color ?? existing?.color ?? '#8C8275',
+        sortOrder: input.sortOrder ?? existing?.sortOrder ?? snapshotRef.current.statuses.length,
+        isSystem: existing?.isSystem ?? false,
+        updatedAt: nowIso(),
+        deletedAt: null,
+      };
+      setStatuses((prev) =>
+        existing ? prev.map((s) => (s.id === next.id ? next : s)) : [...prev, next],
+      );
+      await persistRecord('statuses', next);
+    },
+    [persistRecord],
+  );
+
+  const deleteStatus = useCallback(
+    async (status: Status) => {
+      if (status.isSystem) return;
+      const now = nowIso();
+      const removed: Status = { ...status, deletedAt: now, updatedAt: now };
+      setStatuses((prev) => prev.map((s) => (s.id === removed.id ? removed : s)));
+      await persistRecord('statuses', removed);
+    },
+    [persistRecord],
+  );
+
+  const upsertArea = useCallback(
+    async (input: Partial<Area> & { name: string }) => {
+      const existing = input.id
+        ? snapshotRef.current.areas.find((a) => a.id === input.id)
+        : undefined;
+      const fallbackPreset =
+        AREA_COLOR_PRESETS[snapshotRef.current.areas.length % AREA_COLOR_PRESETS.length];
+      const next: Area = {
+        id: existing?.id ?? newId('area'),
+        name: input.name.trim(),
+        color: input.color ?? existing?.color ?? fallbackPreset.color,
+        cardBgLight: input.cardBgLight ?? existing?.cardBgLight ?? fallbackPreset.cardBgLight,
+        cardBgDark: input.cardBgDark ?? existing?.cardBgDark ?? fallbackPreset.cardBgDark,
+        sortOrder: input.sortOrder ?? existing?.sortOrder ?? snapshotRef.current.areas.length,
+        updatedAt: nowIso(),
+        deletedAt: null,
+      };
+      setAreas((prev) =>
+        existing ? prev.map((a) => (a.id === next.id ? next : a)) : [...prev, next],
+      );
+      await persistRecord('areas', next);
+    },
+    [persistRecord],
+  );
+
+  const deleteArea = useCallback(
+    async (area: Area) => {
+      const now = nowIso();
+      const removed: Area = { ...area, deletedAt: now, updatedAt: now };
+      setAreas((prev) => prev.map((a) => (a.id === removed.id ? removed : a)));
+      await persistRecord('areas', removed);
+    },
+    [persistRecord],
+  );
+
+  const upsertProject = useCallback(
+    async (input: Partial<Project> & { name: string }): Promise<Project> => {
+      const existing = input.id
+        ? snapshotRef.current.projects.find((p) => p.id === input.id)
+        : undefined;
+      const now = nowIso();
+      const nextStatus = input.status ?? existing?.status ?? 'active';
+      const nextArchivedAt =
+        input.archivedAt !== undefined
+          ? input.archivedAt
+          : nextStatus === 'completed'
+            ? (existing?.archivedAt ?? now)
+            : existing?.status === 'completed'
+              ? null
+              : (existing?.archivedAt ?? null);
+      const next: Project = {
+        id: existing?.id ?? newId('proj'),
+        name: input.name.trim(),
+        areaId: input.areaId !== undefined ? input.areaId : (existing?.areaId ?? null),
+        status: nextStatus,
+        targetDate: input.targetDate !== undefined ? input.targetDate : (existing?.targetDate ?? null),
+        notesMd: input.notesMd ?? existing?.notesMd ?? '',
+        sortOrder: input.sortOrder ?? existing?.sortOrder ?? snapshotRef.current.projects.length,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        archivedAt: nextArchivedAt,
+        deletedAt: null,
+      };
+      setProjects((prev) =>
+        existing ? prev.map((p) => (p.id === next.id ? next : p)) : [...prev, next],
+      );
+      await persistRecord('projects', next);
+      return next;
+    },
+    [persistRecord],
+  );
+
+  const unarchiveProject = useCallback(
+    async (project: Project) => {
+      const now = nowIso();
+      const restored: Project = {
+        ...project,
+        status: project.status === 'completed' ? 'active' : project.status,
+        archivedAt: null,
+        updatedAt: now,
+      };
+      setProjects((prev) => prev.map((p) => (p.id === restored.id ? restored : p)));
+      await persistRecord('projects', restored);
+      showToast(`已取消归档项目「${project.name}」`);
+    },
+    [persistRecord, showToast],
+  );
+
+  const archiveProject = useCallback(
+    async (project: Project) => {
+      const now = nowIso();
+      const archived: Project = {
+        ...project,
+        status: 'completed',
+        archivedAt: now,
+        updatedAt: now,
+      };
+      setProjects((prev) => prev.map((p) => (p.id === archived.id ? archived : p)));
+      await persistRecord('projects', archived);
+      showToast(`已归档项目「${project.name}」`, {
+        undoLabel: '撤销',
+        onUndo: () => unarchiveProject(archived),
+      });
+    },
+    [persistRecord, showToast, unarchiveProject],
+  );
+
+  const restoreProject = useCallback(
+    async (id: string) => {
+      const existing = snapshotRef.current.projects.find((p) => p.id === id);
+      if (!existing) return;
+      const restored: Project = { ...existing, deletedAt: null, updatedAt: nowIso() };
+      setProjects((prev) => prev.map((p) => (p.id === id ? restored : p)));
+      await persistRecord('projects', restored);
+      showToast(`已恢复项目「${existing.name}」`);
+    },
+    [persistRecord, showToast],
+  );
+
+  const permanentlyDeleteProject = useCallback(
+    async (id: string) => {
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      if (adapter.deleteRecordHard) {
+        await adapter.deleteRecordHard('projects', id);
+      }
+      showToast('已彻底清除该项目');
+    },
+    [adapter, showToast],
+  );
+
+  const deleteProject = useCallback(
+    async (project: Project) => {
+      const now = nowIso();
+      const removed: Project = { ...project, deletedAt: now, updatedAt: now };
+      setProjects((prev) => prev.map((p) => (p.id === removed.id ? removed : p)));
+      await persistRecord('projects', removed);
+      showToast(`已将项目「${project.name}」移入回收站`, {
+        undoLabel: '撤销删除',
+        onUndo: () => restoreProject(project.id),
+      });
+    },
+    [persistRecord, restoreProject, showToast],
+  );
+
+  const restoreAllTrash = useCallback(async () => {
+    const delItems = snapshotRef.current.items.filter((i) => Boolean(i.deletedAt));
+    const delProjs = snapshotRef.current.projects.filter((p) => Boolean(p.deletedAt));
+    if (delItems.length === 0 && delProjs.length === 0) return;
+    const now = nowIso();
+    setItems((prev) =>
+      prev.map((it) => (it.deletedAt ? { ...it, deletedAt: null, updatedAt: now } : it)),
+    );
+    setProjects((prev) =>
+      prev.map((p) => (p.deletedAt ? { ...p, deletedAt: null, updatedAt: now } : p)),
+    );
+    for (const it of delItems) {
+      await persistRecord('items', { ...it, deletedAt: null, updatedAt: now });
+    }
+    for (const p of delProjs) {
+      await persistRecord('projects', { ...p, deletedAt: null, updatedAt: now });
+    }
+    showToast(`已恢复全部 ${delItems.length + delProjs.length} 条已删除记录`);
+  }, [persistRecord, showToast]);
+
+  const emptyTrash = useCallback(async () => {
+    const delItems = snapshotRef.current.items.filter((i) => Boolean(i.deletedAt));
+    const delProjs = snapshotRef.current.projects.filter((p) => Boolean(p.deletedAt));
+    if (delItems.length === 0 && delProjs.length === 0) return;
+    setItems((prev) => prev.filter((i) => !i.deletedAt));
+    setProjects((prev) => prev.filter((p) => !p.deletedAt));
+    if (adapter.deleteRecordHard) {
+      for (const it of delItems) await adapter.deleteRecordHard('items', it.id);
+      for (const p of delProjs) await adapter.deleteRecordHard('projects', p.id);
+    }
+    showToast(`已清空回收站（共 ${delItems.length + delProjs.length} 条）`);
+  }, [adapter, showToast]);
+
+  const updateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const merged: AppSettings = { ...snapshotRef.current.settings, ...patch };
+      setSettings(merged);
+      await adapter.saveSettings(merged);
+      if (patch.quickAddShortcut && window.daybookDesktop?.updateShortcut) {
+        await window.daybookDesktop.updateShortcut(patch.quickAddShortcut);
+      }
+    },
+    [adapter],
+  );
+
+  const exportBackupJson = useCallback((): string => {
+    const bundle: BackupBundle = {
+      version: 2,
+      exportedAt: nowIso(),
+      data: {
+        statuses: snapshotRef.current.statuses,
+        areas: snapshotRef.current.areas,
+        projects: snapshotRef.current.projects,
+        items: snapshotRef.current.items,
+        subtasks: snapshotRef.current.subtasks,
+        completionLogs: snapshotRef.current.completionLogs,
+        attachments: snapshotRef.current.attachments,
+      },
+    };
+    return JSON.stringify(bundle, null, 2);
+  }, []);
+
+  const importBackupJson = useCallback(
+    async (jsonText: string) => {
+      const parsed = JSON.parse(jsonText) as { version?: number; data?: Record<string, unknown> };
+      if (!parsed || !parsed.data) throw new Error('备份文件格式不正确');
+      const d = parsed.data as Record<string, unknown[]>;
+      await adapter.replaceAllData(
+        {
+          statuses: (d.statuses as Status[]) ?? DEFAULT_STATUSES,
+          areas: (d.areas as Area[]) ?? DEFAULT_AREAS,
+          projects: (d.projects as Project[]) ?? [],
+          items: (d.items as Item[]) ?? [],
+          subtasks: (d.subtasks as Subtask[]) ?? [],
+          completionLogs: (d.completionLogs as CompletionLog[]) ?? [],
+          attachments: (d.attachments as Attachment[]) ?? [],
+        },
+        true,
+      );
+      await reloadFromStorage();
+      scheduleDebouncedSync();
+    },
+    [adapter, reloadFromStorage, scheduleDebouncedSync],
+  );
+
+  const activeStatuses = useMemo(
+    () => statuses.filter((s) => !s.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder),
+    [statuses],
+  );
+  const activeAreas = useMemo(
+    () => areas.filter((a) => !a.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder),
+    [areas],
+  );
+  const activeProjects = useMemo(
+    () =>
+      projects
+        .filter((p) => !p.deletedAt && !p.archivedAt && p.status !== 'completed')
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [projects],
+  );
+  const archivedProjects = useMemo(
+    () =>
+      projects
+        .filter((p) => !p.deletedAt && (Boolean(p.archivedAt) || p.status === 'completed'))
+        .sort((a, b) => (b.archivedAt ?? b.updatedAt).localeCompare(a.archivedAt ?? a.updatedAt)),
+    [projects],
+  );
+  const deletedProjects = useMemo(
+    () =>
+      projects
+        .filter((p) => Boolean(p.deletedAt))
+        .sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? '')),
+    [projects],
+  );
+  const nonDeletedItems = useMemo(() => items.filter((i) => !i.deletedAt), [items]);
+  const activeItems = useMemo(
+    () => items.filter((i) => !i.deletedAt && !i.archivedAt),
+    [items],
+  );
+  const archivedItems = useMemo(
+    () =>
+      items
+        .filter((i) => !i.deletedAt && Boolean(i.archivedAt))
+        .sort((a, b) => (b.archivedAt ?? b.updatedAt).localeCompare(a.archivedAt ?? a.updatedAt)),
+    [items],
+  );
+  const deletedItems = useMemo(
+    () =>
+      items
+        .filter((i) => Boolean(i.deletedAt))
+        .sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? '')),
+    [items],
+  );
+
+  const areaMap = useMemo(() => new Map(activeAreas.map((a) => [a.id, a])), [activeAreas]);
+  const projectMap = useMemo(
+    () => new Map(projects.filter((p) => !p.deletedAt).map((p) => [p.id, p])),
+    [projects],
+  );
+
+  const getEffectiveArea = useCallback(
+    (item: Pick<Item, 'areaId' | 'projectId'>): Area | null => {
+      const id = resolveItemAreaId(item, projectMap);
+      return id ? (areaMap.get(id) ?? null) : null;
+    },
+    [areaMap, projectMap],
+  );
+
+  const getAreaCardSurface = useCallback(
+    (area: Area | null): { bg: string; border: string; accent: string } => {
+      if (!area) {
+        return {
+          bg: 'var(--bg-card)',
+          border: 'var(--border-warm)',
+          accent: 'var(--accent)',
+        };
+      }
+      return {
+        bg: isDarkTheme ? area.cardBgDark : area.cardBgLight,
+        border: `${area.color}38`,
+        accent: area.color,
+      };
+    },
+    [isDarkTheme],
+  );
+
+  const assigneesHistory = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of activeItems) {
+      if (it.assignee?.trim()) set.add(it.assignee.trim());
+    }
+    return Array.from(set).sort();
+  }, [activeItems]);
+
+  const value: DayBookContextValue = {
+    ready,
+    isDarkTheme,
+    adapterKind: adapter.kind,
+    today,
+    statuses,
+    activeStatuses,
+    areas,
+    activeAreas,
+    projects,
+    activeProjects,
+    archivedProjects,
+    deletedProjects,
+    items,
+    activeItems,
+    archivedItems,
+    deletedItems,
+    nonDeletedItems,
+    subtasks,
+    completionLogs,
+    attachments,
+    settings,
+    assigneesHistory,
+    syncState,
+    syncMessage,
+    dirtyCount: dirtyKeys.length,
+    selectedItemId,
+    isDraftOpen: Boolean(draftItemId && selectedItemId === draftItemId),
+    contextMenu,
+    setContextMenu,
+    toast,
+    showToast,
+    dismissToast,
+    openItemDrawer,
+    openNewItemDrawer,
+    closeItemDrawer,
+    getEffectiveArea,
+    getAreaCardSurface,
+    createItem,
+    updateItem,
+    archiveItem,
+    unarchiveItem,
+    archiveAllDoneItems,
+    deleteItem,
+    restoreItem,
+    permanentlyDeleteItem,
+    toggleItemComplete,
+    postponeItemToTomorrow,
+    postponeItemsBatchToTomorrow,
+    addSubtask,
+    toggleSubtask,
+    deleteSubtask,
+    addAttachment,
+    deleteAttachment,
+    getAttachmentBlobUrl,
+    upsertStatus,
+    deleteStatus,
+    upsertArea,
+    deleteArea,
+    upsertProject,
+    archiveProject,
+    unarchiveProject,
+    deleteProject,
+    restoreProject,
+    permanentlyDeleteProject,
+    emptyTrash,
+    restoreAllTrash,
+    updateSettings,
+    triggerSyncNow,
+    exportBackupJson,
+    importBackupJson,
+    reloadFromStorage,
+  };
+
+  return <DayBookContext.Provider value={value}>{children}</DayBookContext.Provider>;
+};
+
+export function useDayBook(): DayBookContextValue {
+  const ctx = useContext(DayBookContext);
+  if (!ctx) throw new Error('useDayBook must be used inside DayBookProvider');
+  return ctx;
+}

@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+:root {
+  --bg-paper: #FAF7F2;
+  --bg-sidebar: #F4EFE6;
+  --bg-card: #FFFDF9;
+  --bg-subtle: #F1EAE0;
+  --bg-hover: #ECE3D6;
+  --border-warm: #E7DECf;
+  --border-strong: #D7CBB8;
+  --ink-primary: #2F2A25;
+  --ink-secondary: #746A5F;
+  --ink-muted: #A1968A;
+  --accent: #C96A4B;
+  --accent-hover: #B55B3E;
+  --accent-soft: #F7E8E1;
+  --sage: #6B8E78;
+  --sage-soft: #E8F0EB;
+  --amber: #C58F44;
+  --amber-soft: #F6ECD9;
+  --rose: #C86D6D;
+  --rose-soft: #F7E6E6;
+  --shadow-card: 0 2px 10px rgba(74, 57, 40, 0.045), 0 1px 2px rgba(74, 57, 40, 0.03);
+  --shadow-float: 0 14px 36px rgba(56, 42, 28, 0.12), 0 2px 8px rgba(56, 42, 28, 0.06);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg-paper: #1C1916;
+  --bg-sidebar: #161411;
+  --bg-card: #26221E;
+  --bg-subtle: #312C27;
+  --bg-hover: #3B352F;
+  --border-warm: #3A342D;
+  --border-strong: #4C443C;
+  --ink-primary: #F0EAE1;
+  --ink-secondary: #AFA497;
+  --ink-muted: #7C7368;
+  --accent: #DF8263;
+  --accent-hover: #E99275;
+  --accent-soft: #3D2921;
+  --sage: #80A68F;
+  --sage-soft: #25332B;
+  --amber: #D7A45C;
+  --amber-soft: #372E20;
+  --rose: #DC8383;
+  --rose-soft: #3A2525;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.48);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle warm dot-paper texture */
+.paper-canvas {
+  background-color: var(--bg-paper);
+  background-image: radial-gradient(color-mix(in srgb, var(--border-warm) 55%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.journal-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  box-shadow: var(--shadow-card);
+}
+
+.journal-float {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  box-shadow: var(--shadow-float);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--border-strong) 70%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Safe area padding on Android edge-to-edge */
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
