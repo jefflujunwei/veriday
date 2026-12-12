@@ -181,6 +181,9 @@ export interface WebhookSettings {
 
 export type ThemeMode = 'system' | 'light' | 'terracotta' | 'mist' | 'dark' | 'midnight';
 
+export type AiCaptureMode = 'auto' | 'server' | 'direct' | 'local';
+export type AiProvider = 'openai_compat' | 'gemini';
+
 export interface AppSettings {
   themeMode: ThemeMode;
   syncServerUrl: string;
@@ -190,6 +193,43 @@ export interface AppSettings {
   weekStartsOn: 1 | 7;
   lastServerSeq: number;
   lastSyncedAt: string | null;
+  aiMode?: AiCaptureMode;
+  aiProvider?: AiProvider;
+  aiBaseUrl?: string;
+  aiApiKey?: string;
+  aiChatModel?: string;
+  aiAsrModel?: string;
+}
+
+export type CaptureBucket = 'inbox' | 'dated' | 'recurring';
+
+export interface ParsedCaptureTask {
+  bucket: CaptureBucket;
+  title: string;
+  startDate: string | null;
+  dueDate: string | null;
+  recurrence: RecurrenceRule | null;
+  areaId: string | null;
+  projectId: string | null;
+  assignee: string | null;
+  priority: Priority;
+  statusId: string;
+  notesMd: string;
+  rawTranscript: string;
+  source: 'ai' | 'local';
+  bucketLabel: string;
+}
+
+export interface UrgentWidgetItem {
+  id: string;
+  title: string;
+  tagColor: string;
+  subtitle: string;
+  urgencyLabel: string;
+  urgencyTone: 'rose' | 'amber' | 'accent' | 'muted';
+  isRecurring: boolean;
+  isOverdue: boolean;
+  occurrenceDate: string;
 }
 
 export interface SyncChangeset {

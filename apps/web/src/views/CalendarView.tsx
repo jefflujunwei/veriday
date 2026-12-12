@@ -62,7 +62,9 @@ export const CalendarView: React.FC = () => {
   } = useDayBook();
 
   const initParsed = parseDateStr(today);
-  const [calMode, setCalMode] = useState<'month' | 'week' | 'next7'>('month');
+  const [calMode, setCalMode] = useState<'month' | 'week' | 'next7'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'next7' : 'month',
+  );
   const [viewYear, setViewYear] = useState(initParsed.year);
   const [viewMonth, setViewMonth] = useState(initParsed.month);
   const [weekAnchor, setWeekAnchor] = useState(today);
@@ -527,7 +529,11 @@ export const CalendarView: React.FC = () => {
 
         {/* Full-Width Calendar Grid */}
         <div className="journal-card flex-1 min-h-0 overflow-hidden rounded-2xl flex flex-col">
-          <div className="grid shrink-0 grid-cols-7 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/70 text-center text-xs font-medium text-[var(--ink-muted)]">
+          <div
+            className={`${
+              calMode === 'month' ? 'grid' : 'hidden md:grid'
+            } shrink-0 grid-cols-7 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/70 text-center text-xs font-medium text-[var(--ink-muted)]`}
+          >
             {weekdayHeaders.map((h) => {
               const isWeekendHeader = h === '周六' || h === '周日' || h.endsWith('周六') || h.endsWith('周日');
               return (
@@ -545,10 +551,10 @@ export const CalendarView: React.FC = () => {
 
           <div className="flex-1 min-h-0 overflow-y-auto">
             <div
-              className={`grid grid-cols-7 ${
+              className={`grid ${
                 calMode === 'month'
-                  ? 'auto-rows-[minmax(140px,auto)]'
-                  : 'min-h-full auto-rows-[minmax(420px,1fr)]'
+                  ? 'grid-cols-7 auto-rows-[minmax(140px,auto)]'
+                  : 'grid-cols-1 md:grid-cols-7 min-h-full auto-rows-[minmax(88px,auto)] md:auto-rows-[minmax(420px,1fr)]'
               }`}
             >
               {visibleDays.map((d, idx) => {
@@ -579,8 +585,8 @@ export const CalendarView: React.FC = () => {
                       if (dragOverDate === d) setDragOverDate(null);
                     }}
                     onDrop={(e) => handleDropOnDay(d, e)}
-                    className={`group/cell min-w-0 flex flex-col border-b border-[var(--border-warm)]/75 p-1.5 sm:p-2 transition-colors ${
-                      isLastCol ? '' : 'border-r'
+                    className={`group/cell min-w-0 flex flex-col border-b border-[var(--border-warm)]/75 p-2 transition-colors ${
+                      isLastCol ? '' : calMode === 'month' ? 'border-r' : 'md:border-r'
                     } ${
                       isDragTarget
                         ? 'bg-[var(--accent-soft)]/70'
@@ -605,10 +611,19 @@ export const CalendarView: React.FC = () => {
                             areaId: filterAreaId,
                           });
                         }}
-                        className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--border-warm)] bg-[var(--bg-card)] text-[var(--ink-secondary)] shadow-2xs hover:border-[var(--accent)] hover:text-[var(--accent)] transition"
+                        className={`${
+                          calMode === 'month'
+                            ? 'opacity-0 group-hover/cell:opacity-100'
+                            : 'opacity-100 md:opacity-0 md:group-hover/cell:opacity-100'
+                        } focus:opacity-100 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--border-warm)] bg-[var(--bg-card)] text-[var(--ink-secondary)] shadow-2xs hover:border-[var(--accent)] hover:text-[var(--accent)] transition`}
                       >
                         <Plus className="h-3 w-3" />
                       </button>
+                      {calMode !== 'month' && (
+                        <span className="md:hidden text-xs font-bold text-[var(--ink-primary)] shrink-0">
+                          {formatChineseDate(d, true)}
+                        </span>
+                      )}
                       <span
                         className={`truncate text-[10px] ${
                           meta.festival || meta.solarTerm

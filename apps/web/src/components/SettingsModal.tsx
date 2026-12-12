@@ -7,21 +7,26 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Sparkles,
   Tag as TagIcon,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {
+  AI_PROVIDER_PRESETS,
   APP_VERSION,
   AREA_COLOR_PRESETS,
   DEFAULT_WEBHOOK_SETTINGS,
   newId,
+  type AiCaptureMode,
+  type AiProvider,
   type StatusGroup,
   type ThemeMode,
   type WebhookChannel,
   type WebhookSettings,
 } from '@daybook/core';
+import { analyzeCapture } from '../ai/voiceCapture';
 import { AreaColorPalette } from './AreaColorPalette';
 import { useDayBook } from '../store/DayBookContext';
 import {
@@ -37,10 +42,12 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
   const {
+    today,
     adapterKind,
     settings,
     activeStatuses,
     activeAreas,
+    activeProjects,
     syncState,
     syncMessage,
     updateSettings,
@@ -55,11 +62,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     importBackupJson,
   } = useDayBook();
 
-  const [tab, setTab] = useState<'sync' | 'taxonomy' | 'appearance'>('sync');
+  const [tab, setTab] = useState<'sync' | 'ai' | 'taxonomy' | 'appearance'>('sync');
   const [serverUrl, setServerUrl] = useState(settings.syncServerUrl);
   const [authToken, setAuthToken] = useState(settings.syncAuthToken);
   const [deviceName, setDeviceName] = useState(settings.deviceName);
   const [shortcut, setShortcut] = useState(settings.quickAddShortcut);
+  const [aiMode, setAiMode] = useState<AiCaptureMode>(settings.aiMode ?? 'auto');
+  const [aiProvider, setAiProvider] = useState<AiProvider>(settings.aiProvider ?? 'openai_compat');
+  const [aiBaseUrl, setAiBaseUrl] = useState(settings.aiBaseUrl ?? '');
+  const [aiApiKey, setAiApiKey] = useState(settings.aiApiKey ?? '');
+  const [aiChatModel, setAiChatModel] = useState(settings.aiChatModel ?? '');
+  const [aiAsrModel, setAiAsrModel] = useState(settings.aiAsrModel ?? '');
+  const [aiTestMsg, setAiTestMsg] = useState('');
+  const [aiTesting, setAiTesting] = useState(false);
 
   const [webhook, setWebhook] = useState<WebhookSettings>(DEFAULT_WEBHOOK_SETTINGS);
   const [webhookStatus, setWebhookStatus] = useState<string>('');
@@ -83,6 +98,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     setAuthToken(settings.syncAuthToken);
     setDeviceName(settings.deviceName);
     setShortcut(settings.quickAddShortcut);
+    setAiMode(settings.aiMode ?? 'auto');
+    setAiProvider(settings.aiProvider ?? 'openai_compat');
+    setAiBaseUrl(settings.aiBaseUrl ?? '');
+    setAiApiKey(settings.aiApiKey ?? '');
+    setAiChatModel(settings.aiChatModel ?? '');
+    setAiAsrModel(settings.aiAsrModel ?? '');
+    setAiTestMsg('');
 
     if (settings.syncServerUrl.trim()) {
       fetchServerWebhookSettings(settings)
@@ -196,9 +218,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)] px-6 py-2 text-xs">
+        <div className="flex flex-wrap gap-1 border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)] px-6 py-2 text-xs">
           {[
-            { id: 'sync', label: '私有同步 & 机器人推送', icon: Cloud },
+            { id: 'sync', label: '私有同步 & 推送', icon: Cloud },
+            { id: 'ai', label: 'AI 语音解析', icon: Sparkles },
             { id: 'taxonomy', label: '领域底色与状态流', icon: TagIcon },
             { id: 'appearance', label: '外观、快捷键与备份', icon: Palette },
           ].map((t) => {
@@ -207,7 +230,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id as 'sync' | 'taxonomy' | 'appearance')}
+                onClick={() => setTab(t.id as 'sync' | 'ai' | 'taxonomy' | 'appearance')}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-medium transition ${
                   tab === t.id
                     ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-xs'
@@ -425,6 +448,188 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 </div>
               </section>
             </>
+          )}
+
+          {tab === 'ai' && (
+            <div className="space-y-5 text-xs">
+              <section className="space-y-2.5">
+                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  语音速记 AI 解析模式（离线自动兜底）
+                </h3>
+                <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
+                  支持将随口说的话自动分流为「无日期收件箱 / 当天近期 / 周期任务」并提取领域、交办人和优先级。
+                  配置后会自动同步到安卓桌面 4×2 小部件悬浮窗；离线或未配置 Key 时自动用本地规则解析并保留原声录音。
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'auto', label: '智能混合（推荐）' },
+                      { id: 'server', label: '仅同步服务端代理' },
+                      { id: 'direct', label: '仅本机直连 API' },
+                      { id: 'local', label: '纯本地离线规则' },
+                    ] as Array<{ id: AiCaptureMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setAiMode(m.id)}
+                      className={`rounded-xl border px-2.5 py-2 font-medium transition ${
+                        aiMode === m.id
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-warm)] bg-[var(--bg-paper)] text-[var(--ink-secondary)]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {aiMode !== 'local' && aiMode !== 'server' && (
+                <section className="space-y-3">
+                  <div className="space-y-1.5">
+                    <span className="font-semibold text-[var(--ink-primary)]">
+                      一键套用常用 AI 预设
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {AI_PROVIDER_PRESETS.map((p) => {
+                        const active =
+                          aiProvider === p.provider &&
+                          aiBaseUrl.trim() === p.baseUrl &&
+                          aiChatModel.trim() === p.chatModel;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setAiProvider(p.provider);
+                              setAiBaseUrl(p.baseUrl);
+                              setAiChatModel(p.chatModel);
+                              setAiAsrModel(p.asrModel);
+                            }}
+                            className={`rounded-xl border p-2.5 text-left transition ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                : 'border-[var(--border-warm)] bg-[var(--bg-paper)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            <div className="font-semibold text-[var(--ink-primary)]">{p.name}</div>
+                            <div className="mt-0.5 text-[10.5px] text-[var(--ink-muted)]">{p.note}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="text-[var(--ink-muted)]">API Base URL</span>
+                      <input
+                        type="url"
+                        value={aiBaseUrl}
+                        onChange={(e) => setAiBaseUrl(e.target.value)}
+                        placeholder="https://api.siliconflow.cn/v1"
+                        className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="text-[var(--ink-muted)]">API Key（仅存本机，不上传给第三方）</span>
+                      <input
+                        type="password"
+                        value={aiApiKey}
+                        onChange={(e) => setAiApiKey(e.target.value)}
+                        placeholder="sk-..."
+                        className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[var(--ink-muted)]">语义理解模型（Chat Model）</span>
+                      <input
+                        type="text"
+                        value={aiChatModel}
+                        onChange={(e) => setAiChatModel(e.target.value)}
+                        placeholder="Qwen/Qwen2.5-7B-Instruct 或 gemini-2.5-flash"
+                        className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[var(--ink-muted)]">
+                        语音转写模型（ASR，Gemini 原生音频留空即可）
+                      </span>
+                      <input
+                        type="text"
+                        value={aiAsrModel}
+                        onChange={(e) => setAiAsrModel(e.target.value)}
+                        placeholder="FunAudioLLM/SenseVoiceSmall"
+                        className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                </section>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await updateSettings({
+                      aiMode,
+                      aiProvider,
+                      aiBaseUrl: aiBaseUrl.trim(),
+                      aiApiKey: aiApiKey.trim(),
+                      aiChatModel: aiChatModel.trim(),
+                      aiAsrModel: aiAsrModel.trim(),
+                    });
+                    showToast('AI 语音解析配置已保存');
+                  }}
+                  className="rounded-xl bg-[var(--accent)] px-4 py-2 font-semibold text-white hover:bg-[var(--accent-hover)] transition"
+                >
+                  保存 AI 配置
+                </button>
+                <button
+                  type="button"
+                  disabled={aiTesting}
+                  onClick={async () => {
+                    setAiTesting(true);
+                    setAiTestMsg('正在用示例语句测试解析...');
+                    try {
+                      const testSettings = {
+                        ...settings,
+                        aiMode,
+                        aiProvider,
+                        aiBaseUrl: aiBaseUrl.trim(),
+                        aiApiKey: aiApiKey.trim(),
+                        aiChatModel: aiChatModel.trim(),
+                        aiAsrModel: aiAsrModel.trim(),
+                      };
+                      const res = await analyzeCapture({
+                        text: '今天下午找张三把服务器合同盖章发出去，非常急',
+                        today,
+                        areas: activeAreas,
+                        projects: activeProjects,
+                        settings: testSettings,
+                      });
+                      setAiTestMsg(
+                        `✓ 测试成功（${res.usedMode === 'local' ? '本地规则' : res.usedMode === 'server_ai' ? '服务端 AI' : '直连 AI'}）：标题「${res.parsed.title}」· 归类「${res.parsed.bucketLabel}」${res.parsed.assignee ? `· 交办 ${res.parsed.assignee}` : ''}`,
+                      );
+                    } catch (err) {
+                      setAiTestMsg(`测试失败：${err instanceof Error ? err.message : String(err)}`);
+                    } finally {
+                      setAiTesting(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  测试一句解析
+                </button>
+              </div>
+              {aiTestMsg && (
+                <div className="rounded-xl bg-[var(--bg-paper)] border border-[var(--border-warm)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
+                  {aiTestMsg}
+                </div>
+              )}
+            </div>
           )}
 
           {tab === 'taxonomy' && (

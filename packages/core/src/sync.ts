@@ -9,9 +9,11 @@ import type {
   DigestEntry,
   HeatmapDay,
   Item,
+  Priority,
   Project,
   ReviewSummary,
   Status,
+  UrgentWidgetItem,
 } from './types.js';
 
 const CONFLICT_HEADER = '> ⚠️ [冲突保留版本';
@@ -204,6 +206,138 @@ export function buildDailyDigest(params: {
     todayRecurring,
     delegatedActive,
   };
+}
+
+const PRIORITY_RANK: Record<Priority, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+  none: 0,
+};
+
+/**
+ * Ranks active non-done items by urgency for compact mobile & 4x2 Android Focus Widget:
+ * 1) Overdue (high priority & most overdue first)
+ * 2) Today due / Today recurring (high priority first)
+ * 3) Nearest upcoming within next 7 days (nearest date, then priority)
+ */
+export function buildUrgentWidgetItems(params: {
+  items: Item[];
+  statuses: Status[];
+  areas: Area[];
+  projects?: Project[];
+  completionLogs: CompletionLog[];
+  todayStr: string;
+  limit?: number;
+}): UrgentWidgetItem[] {
+  const { items, statuses, areas, projects = [], completionLogs, todayStr, limit = 8 } = params;
+  const statusMap = new Map(statuses.filter((s) => !s.deletedAt).map((s) => [s.id, s]));
+  const areaMap = new Map(areas.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
+  const projectMap = new Map(projects.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+  const horizonEnd = addDays(todayStr, 7);
+
+  const completedKeySet = new Set(
+    completionLogs
+      .filter((l) => !l.deletedAt)
+      .map((l) => `${l.itemId}:${l.occurrenceDate}`),
+  );
+
+  interface RankedCandidate {
+    tier: number; // 0 = overdue, 1 = today, 2 = upcoming 7d
+    priorityRank: number;
+    dateKey: string;
+    createdAt: string;
+    widgetItem: UrgentWidgetItem;
+  }
+
+  const candidates: RankedCandidate[] = [];
+
+  for (const item of items) {
+    if (item.deletedAt || item.archivedAt) continue;
+    if (isItemDone(item, statusMap)) continue;
+
+    let targetDate: string | null = null;
+    if (item.recurrence) {
+      const nextDue = item.nextOccurrenceDate;
+      if (nextDue && nextDue <= horizonEnd && !completedKeySet.has(`${item.id}:${nextDue}`)) {
+        targetDate = nextDue;
+      } else {
+        const occs = expandOccurrencesInRange(item, todayStr, horizonEnd);
+        targetDate = occs.find((d) => !completedKeySet.has(`${item.id}:${d}`)) ?? null;
+      }
+    } else {
+      const due = item.dueDate ?? item.startDate;
+      const start = item.startDate ?? item.dueDate;
+      if (!due) continue;
+      if (due < todayStr) {
+        targetDate = due;
+      } else if (start && start <= todayStr && due >= todayStr) {
+        targetDate = todayStr;
+      } else if (due <= horizonEnd) {
+        targetDate = due;
+      }
+    }
+
+    if (!targetDate) continue;
+
+    const effAreaId = resolveItemAreaId(item, projectMap);
+    const area = effAreaId ? areaMap.get(effAreaId) : undefined;
+    const isOverdue = targetDate < todayStr;
+    const isToday = targetDate === todayStr;
+    const tier = isOverdue ? 0 : isToday ? 1 : 2;
+    const pRank = PRIORITY_RANK[item.priority] ?? 0;
+
+    let urgencyLabel: string;
+    let urgencyTone: UrgentWidgetItem['urgencyTone'];
+    if (isOverdue) {
+      const od = diffDays(targetDate, todayStr);
+      urgencyLabel = `逾期${od}天`;
+      urgencyTone = 'rose';
+    } else if (isToday) {
+      urgencyLabel = item.priority === 'high' ? '高优·今日' : '今日';
+      urgencyTone = item.priority === 'high' ? 'rose' : 'accent';
+    } else {
+      const daysAhead = diffDays(todayStr, targetDate);
+      urgencyLabel = daysAhead === 1 ? '明天' : daysAhead === 2 ? '后天' : `${daysAhead}天后`;
+      urgencyTone = item.priority === 'high' ? 'amber' : 'muted';
+    }
+
+    const parts: string[] = [];
+    if (area?.name) parts.push(area.name);
+    if (item.assignee) parts.push(`交办·${item.assignee}`);
+    if (item.recurrence) parts.push(formatRecurrenceSummary(item.recurrence));
+    if (!parts.length) {
+      parts.push(statusMap.get(item.statusId)?.name ?? '待办');
+    }
+
+    candidates.push({
+      tier,
+      priorityRank: pRank,
+      dateKey: targetDate,
+      createdAt: item.createdAt,
+      widgetItem: {
+        id: item.id,
+        title: item.title || '未命名事项',
+        tagColor: area?.color ?? '#0E8B67',
+        subtitle: parts.join(' · '),
+        urgencyLabel,
+        urgencyTone,
+        isRecurring: Boolean(item.recurrence),
+        isOverdue,
+        occurrenceDate: targetDate,
+      },
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.tier === 2 && a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    if (a.priorityRank !== b.priorityRank) return b.priorityRank - a.priorityRank;
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+
+  return candidates.slice(0, limit).map((c) => c.widgetItem);
 }
 
 export function formatDigestMarkdown(digest: DailyDigest): string {

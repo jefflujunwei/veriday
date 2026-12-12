@@ -1,9 +1,9 @@
-import type { AppSettings, Area, Status, WebhookSettings } from './types.js';
+import type { AiProvider, AppSettings, Area, Status, WebhookSettings } from './types.js';
 
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.3.2';
+export const APP_VERSION = '0.4.0';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 
@@ -208,6 +208,64 @@ export const DEFAULT_AREAS: Area[] = [
   },
 ];
 
+export interface AiProviderPreset {
+  id: string;
+  name: string;
+  provider: AiProvider;
+  baseUrl: string;
+  chatModel: string;
+  asrModel: string;
+  note: string;
+}
+
+export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow（国内推荐）',
+    provider: 'openai_compat',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    chatModel: 'Qwen/Qwen2.5-7B-Instruct',
+    asrModel: 'FunAudioLLM/SenseVoiceSmall',
+    note: '国内直连、内置免费中文语音转写 SenseVoice + 轻量 Qwen 解析',
+  },
+  {
+    id: 'dashscope',
+    name: '阿里云百炼 / 通义千问',
+    provider: 'openai_compat',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    chatModel: 'qwen-plus',
+    asrModel: '',
+    note: '适合文字解析或配合服务端统一语音转写',
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    provider: 'openai_compat',
+    baseUrl: 'https://api.deepseek.com/v1',
+    chatModel: 'deepseek-chat',
+    asrModel: '',
+    note: '超高性价比中文语义理解（文本/输入法语音直解）',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini（原生音频一步直解）',
+    provider: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    chatModel: 'gemini-2.5-flash',
+    asrModel: '',
+    note: '单次多模态请求直接完成语音听写 + 三类待办拆解',
+  },
+  {
+    id: 'custom',
+    name: '自定义 OpenAI 兼容接口',
+    provider: 'openai_compat',
+    baseUrl: '',
+    chatModel: '',
+    asrModel: '',
+    note: '兼容 OneAPI / NewAPI / OpenRouter / 自建中转',
+  },
+];
+
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'system',
   syncServerUrl: '',
@@ -217,6 +275,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   weekStartsOn: 7, // Sunday-first matches user's Notion screenshot (周日..周六), configurable to Monday
   lastServerSeq: 0,
   lastSyncedAt: null,
+  aiMode: 'auto',
+  aiProvider: 'openai_compat',
+  aiBaseUrl: '',
+  aiApiKey: '',
+  aiChatModel: '',
+  aiAsrModel: '',
 };
 
 export const DEFAULT_WEBHOOK_SETTINGS: WebhookSettings = {

@@ -40,6 +40,8 @@ export interface WidgetTodayItem {
   title: string;
   tagColor: string;
   subtitle: string;
+  urgencyLabel?: string;
+  urgencyTone?: 'rose' | 'amber' | 'accent' | 'muted';
   isRecurring: boolean;
   isOverdue: boolean;
   occurrenceDate: string;
@@ -49,6 +51,7 @@ export interface WidgetPayload {
   dateStr: string;
   dateLabel: string;
   lunarLabel: string;
+  totalPending?: number;
   items: WidgetTodayItem[];
 }
 
@@ -56,6 +59,41 @@ export interface PendingWidgetCheck {
   itemId: string;
   occurrenceDate: string;
   checkedAt: string;
+}
+
+export interface PendingWidgetCapture {
+  id: string;
+  text: string;
+  audioBase64?: string;
+  audioMime?: string;
+  audioFilename?: string;
+  parsedJson?: string;
+  createdAt: string;
+}
+
+export interface NativeSharedFile {
+  filename: string;
+  mimeType: string;
+  base64: string;
+}
+
+export interface NativeSharedPayload {
+  text?: string;
+  subject?: string;
+  files?: NativeSharedFile[];
+}
+
+export interface NativeLaunchAction {
+  action?: 'open_item' | 'voice_capture' | 'quick_add';
+  itemId?: string;
+  occurrenceDate?: string;
+}
+
+export interface NativeVoiceRecordingResult {
+  audioBase64: string;
+  mimeType: string;
+  filename: string;
+  durationMs: number;
 }
 
 export interface StorageAdapter {
@@ -77,6 +115,10 @@ export interface StorageAdapter {
   hasBlob(sha256: string): Promise<boolean>;
   syncNativeWidget?(payload: WidgetPayload): Promise<void>;
   consumeNativeWidgetChecks?(): Promise<PendingWidgetCheck[]>;
+  syncNativeAiConfig?(config: Record<string, unknown>): Promise<void>;
+  consumeNativeCaptures?(): Promise<PendingWidgetCapture[]>;
+  consumeNativeSharedContent?(): Promise<NativeSharedPayload | null>;
+  consumeNativeLaunchAction?(): Promise<NativeLaunchAction | null>;
 }
 
 export interface DesktopBridge {
@@ -97,9 +139,16 @@ export interface DesktopBridge {
   onExternalChange?: (cb: () => void) => () => void;
 }
 
-interface CapacitorPluginWidget {
+export interface CapacitorPluginWidget {
   updateWidgetData(opts: { json: string }): Promise<void>;
   consumePendingChecks(): Promise<{ checks: PendingWidgetCheck[] }>;
+  saveAiConfig?(opts: { json: string }): Promise<void>;
+  consumePendingCaptures?(): Promise<{ captures: PendingWidgetCapture[] }>;
+  consumeSharedContent?(): Promise<{ shared: NativeSharedPayload | null }>;
+  consumeLaunchAction?(): Promise<NativeLaunchAction>;
+  startVoiceRecording?(): Promise<{ ok: boolean }>;
+  stopVoiceRecording?(): Promise<NativeVoiceRecordingResult>;
+  cancelVoiceRecording?(): Promise<void>;
 }
 
 declare global {
@@ -518,6 +567,49 @@ class IndexedDBStorageAdapter implements StorageAdapter {
       return res?.checks ?? [];
     } catch {
       return [];
+    }
+  }
+
+  async syncNativeAiConfig(config: Record<string, unknown>): Promise<void> {
+    const plugin = window.Capacitor?.Plugins?.DayBookWidget;
+    if (!plugin?.saveAiConfig) return;
+    try {
+      await plugin.saveAiConfig({ json: JSON.stringify(config) });
+    } catch {
+      // Ignore outside Android runtime
+    }
+  }
+
+  async consumeNativeCaptures(): Promise<PendingWidgetCapture[]> {
+    const plugin = window.Capacitor?.Plugins?.DayBookWidget;
+    if (!plugin?.consumePendingCaptures) return [];
+    try {
+      const res = await plugin.consumePendingCaptures();
+      return res?.captures ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  async consumeNativeSharedContent(): Promise<NativeSharedPayload | null> {
+    const plugin = window.Capacitor?.Plugins?.DayBookWidget;
+    if (!plugin?.consumeSharedContent) return null;
+    try {
+      const res = await plugin.consumeSharedContent();
+      return res?.shared ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async consumeNativeLaunchAction(): Promise<NativeLaunchAction | null> {
+    const plugin = window.Capacitor?.Plugins?.DayBookWidget;
+    if (!plugin?.consumeLaunchAction) return null;
+    try {
+      const res = await plugin.consumeLaunchAction();
+      return res?.action ? res : null;
+    } catch {
+      return null;
     }
   }
 }

@@ -7,13 +7,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.net.Uri;
+import android.graphics.Color;
 import android.os.Build;
+import android.view.View;
 import android.widget.RemoteViews;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
-import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -32,7 +29,84 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         for (int id : ids) {
             updateSingleWidget(context, manager, id);
         }
-        manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list);
+    }
+
+    private static int safeParseColor(String hex, int fallback) {
+        if (hex == null || hex.trim().isEmpty()) return fallback;
+        try {
+            return Color.parseColor(hex.trim());
+        } catch (IllegalArgumentException ignored) {
+            return fallback;
+        }
+    }
+
+    private static PendingIntent buildOpenAppPendingIntent(
+        Context context,
+        int requestCode,
+        String itemId,
+        String occDate
+    ) {
+        Intent launch = new Intent(context, MainActivity.class);
+        launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (itemId != null && !itemId.isEmpty()) {
+            launch.putExtra(MainActivity.EXTRA_OPEN_ITEM_ID, itemId);
+            launch.putExtra(MainActivity.EXTRA_OPEN_OCC_DATE, occDate != null ? occDate : "");
+        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT |
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getActivity(context, requestCode, launch, flags);
+    }
+
+    private static void bindUrgentRow(
+        Context context,
+        RemoteViews views,
+        JSONObject item,
+        int rowId,
+        int barId,
+        int titleId,
+        int badgeId,
+        int requestCode,
+        boolean styledBadgeBg
+    ) {
+        if (item == null) {
+            views.setViewVisibility(rowId, View.GONE);
+            return;
+        }
+        views.setViewVisibility(rowId, View.VISIBLE);
+
+        String title = item.optString("title", "未命名事项");
+        String tagColor = item.optString("tagColor", "#0E8B67");
+        String urgencyLabel = item.optString("urgencyLabel", item.optBoolean("isOverdue", false) ? "已逾期" : "今日");
+        String urgencyTone = item.optString("urgencyTone", item.optBoolean("isOverdue", false) ? "rose" : "accent");
+        String itemId = item.optString("id", "");
+        String occDate = item.optString("occurrenceDate", "");
+
+        views.setTextViewText(titleId, title);
+        views.setTextViewText(badgeId, urgencyLabel);
+        views.setInt(barId, "setBackgroundColor", safeParseColor(tagColor, Color.parseColor("#0E8B67")));
+
+        int badgeTextColor;
+        int badgeBgRes;
+        if ("rose".equals(urgencyTone)) {
+            badgeTextColor = Color.parseColor("#C23B3B");
+            badgeBgRes = R.drawable.widget_badge_rose;
+        } else if ("amber".equals(urgencyTone)) {
+            badgeTextColor = Color.parseColor("#B06D16");
+            badgeBgRes = R.drawable.widget_badge_amber;
+        } else if ("muted".equals(urgencyTone)) {
+            badgeTextColor = Color.parseColor("#7D7368");
+            badgeBgRes = R.drawable.widget_badge_accent;
+        } else {
+            badgeTextColor = Color.parseColor("#0E8B67");
+            badgeBgRes = R.drawable.widget_badge_accent;
+        }
+        views.setTextColor(badgeId, badgeTextColor);
+        if (styledBadgeBg) {
+            views.setInt(badgeId, "setBackgroundResource", badgeBgRes);
+        }
+
+        PendingIntent rowIntent = buildOpenAppPendingIntent(context, requestCode, itemId, occDate);
+        views.setOnClickPendingIntent(rowId, rowIntent);
     }
 
     private static void updateSingleWidget(Context context, AppWidgetManager manager, int appWidgetId) {
@@ -43,45 +117,82 @@ public class TodayWidgetProvider extends AppWidgetProvider {
             Context.MODE_PRIVATE
         );
         String payloadStr = prefs.getString(DayBookWidgetPlugin.KEY_WIDGET_PAYLOAD, "{}");
-        String dateLabel = "今日手账";
-        String lunarLabel = "打开派序同步最新日程";
-        int count = 0;
+        String dateLabel = "今日聚焦";
+        int totalPending = 0;
+        JSONArray items = null;
 
         try {
             JSONObject obj = new JSONObject(payloadStr);
             dateLabel = obj.optString("dateLabel", dateLabel);
-            lunarLabel = obj.optString("lunarLabel", lunarLabel);
-            JSONArray items = obj.optJSONArray("items");
-            if (items != null) count = items.length();
+            items = obj.optJSONArray("items");
+            totalPending = obj.optInt("totalPending", items != null ? items.length() : 0);
         } catch (JSONException ignored) {
             // Keep fallback header
         }
 
         views.setTextViewText(R.id.widget_title, "派序 · " + dateLabel);
-        views.setTextViewText(R.id.widget_subtitle, lunarLabel + " · 待办 " + count + " 项");
+        views.setTextViewText(
+            R.id.widget_subtitle,
+            totalPending > 0 ? ("待办 " + totalPending + " 项") : "今日已清空"
+        );
 
-        // Header tap opens main app
-        Intent launchIntent = new Intent(context, MainActivity.class);
-        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int immFlags = PendingIntent.FLAG_UPDATE_CURRENT |
+        // Tap header -> open main app Today view
+        views.setOnClickPendingIntent(
+            R.id.widget_header,
+            buildOpenAppPendingIntent(context, appWidgetId * 10 + 1, null, null)
+        );
+
+        // Bind Top 1-2 Most Urgent / Nearest tasks
+        JSONObject first = (items != null && items.length() >= 1) ? items.optJSONObject(0) : null;
+        JSONObject second = (items != null && items.length() >= 2) ? items.optJSONObject(1) : null;
+
+        if (first == null) {
+            views.setViewVisibility(R.id.widget_row_1, View.GONE);
+            views.setViewVisibility(R.id.widget_row_2, View.GONE);
+            views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
+            views.setOnClickPendingIntent(
+                R.id.widget_empty,
+                buildOpenAppPendingIntent(context, appWidgetId * 10 + 2, null, null)
+            );
+        } else {
+            views.setViewVisibility(R.id.widget_empty, View.GONE);
+            bindUrgentRow(
+                context,
+                views,
+                first,
+                R.id.widget_row_1,
+                R.id.widget_row_1_bar,
+                R.id.widget_row_1_title,
+                R.id.widget_row_1_badge,
+                appWidgetId * 10 + 3,
+                true
+            );
+            bindUrgentRow(
+                context,
+                views,
+                second,
+                R.id.widget_row_2,
+                R.id.widget_row_2_bar,
+                R.id.widget_row_2_title,
+                R.id.widget_row_2_badge,
+                appWidgetId * 10 + 4,
+                false
+            );
+        }
+
+        // Hero Big Button: launches translucent desktop QuickCaptureActivity directly (no main app, no login!)
+        Intent voiceIntent = new Intent(context, QuickCaptureActivity.class);
+        voiceIntent.putExtra(QuickCaptureActivity.EXTRA_AUTO_VOICE, true);
+        voiceIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT |
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-        PendingIntent openPending = PendingIntent.getActivity(context, 0, launchIntent, immFlags);
-        views.setOnClickPendingIntent(R.id.widget_header, openPending);
-
-        // Bind ListView to RemoteViewsService
-        Intent serviceIntent = new Intent(context, TodayWidgetService.class);
-        serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
-        views.setRemoteAdapter(R.id.widget_list, serviceIntent);
-        views.setEmptyView(R.id.widget_list, R.id.widget_empty);
-
-        // Row click template (MUTABLE required on Android 12+ so fillInIntent extras pass through)
-        Intent actionIntent = new Intent(context, TodayWidgetProvider.class);
-        actionIntent.setAction(ACTION_WIDGET_CHECK);
-        int mutFlags = PendingIntent.FLAG_UPDATE_CURRENT |
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
-        PendingIntent rowPending = PendingIntent.getBroadcast(context, appWidgetId, actionIntent, mutFlags);
-        views.setPendingIntentTemplate(R.id.widget_list, rowPending);
+        PendingIntent voicePending = PendingIntent.getActivity(
+            context,
+            appWidgetId * 10 + 5,
+            voiceIntent,
+            flags
+        );
+        views.setOnClickPendingIntent(R.id.widget_btn_voice, voicePending);
 
         manager.updateAppWidget(appWidgetId, views);
     }
@@ -90,67 +201,6 @@ public class TodayWidgetProvider extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         for (int appWidgetId : appWidgetIds) {
             updateSingleWidget(context, appWidgetManager, appWidgetId);
-        }
-        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list);
-    }
-
-    @Override
-    public void onReceive(Context context, Intent intent) {
-        super.onReceive(context, intent);
-        if (ACTION_WIDGET_CHECK.equals(intent.getAction())) {
-            boolean openApp = intent.getBooleanExtra(EXTRA_OPEN_APP, false);
-            if (openApp) {
-                Intent launch = new Intent(context, MainActivity.class);
-                launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                context.startActivity(launch);
-                return;
-            }
-            String itemId = intent.getStringExtra(EXTRA_ITEM_ID);
-            String occDate = intent.getStringExtra(EXTRA_OCCURRENCE_DATE);
-            if (itemId != null && !itemId.isEmpty()) {
-                recordCheckOff(context, itemId, occDate != null ? occDate : "");
-                refreshAllWidgets(context);
-            }
-        }
-    }
-
-    private void recordCheckOff(Context context, String itemId, String occDate) {
-        SharedPreferences prefs = context.getSharedPreferences(
-            DayBookWidgetPlugin.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-
-        // 1. Append to pending_checks queue so the React app commits & syncs on next resume
-        try {
-            JSONArray pending = new JSONArray(prefs.getString(DayBookWidgetPlugin.KEY_PENDING_CHECKS, "[]"));
-            JSONObject entry = new JSONObject();
-            entry.put("itemId", itemId);
-            entry.put("occurrenceDate", occDate);
-            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-            entry.put("checkedAt", iso.format(new Date()));
-            pending.put(entry);
-
-            // 2. Immediately remove item from cached widget list for instant visual feedback
-            JSONObject payload = new JSONObject(prefs.getString(DayBookWidgetPlugin.KEY_WIDGET_PAYLOAD, "{}"));
-            JSONArray items = payload.optJSONArray("items");
-            if (items != null) {
-                JSONArray filtered = new JSONArray();
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.optJSONObject(i);
-                    if (it != null && !itemId.equals(it.optString("id"))) {
-                        filtered.put(it);
-                    }
-                }
-                payload.put("items", filtered);
-            }
-
-            prefs.edit()
-                .putString(DayBookWidgetPlugin.KEY_PENDING_CHECKS, pending.toString())
-                .putString(DayBookWidgetPlugin.KEY_WIDGET_PAYLOAD, payload.toString())
-                .apply();
-        } catch (JSONException ignored) {
-            // Ignore malformed JSON
         }
     }
 }

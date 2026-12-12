@@ -5,3 +5,4 @@ export * from './defaults.js';
 export * from './calendar.js';
 export * from './recurrence.js';
 export * from './sync.js';
+export * from './capture.js';

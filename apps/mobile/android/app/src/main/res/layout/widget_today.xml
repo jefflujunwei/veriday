@@ -4,50 +4,166 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_warm"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:paddingLeft="12dp"
+    android:paddingTop="10dp"
+    android:paddingRight="12dp"
+    android:paddingBottom="10dp">
 
+    <!-- Compact Header: Date + Pending Count (tap opens Today view) -->
     <LinearLayout
         android:id="@+id/widget_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="8dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
 
         <TextView
             android:id="@+id/widget_title"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="派序 · 今日"
-            android:textColor="#2F2A25"
-            android:textSize="15sp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="派序 · 今日聚焦"
+            android:textColor="#24201C"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_subtitle"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="森系个人轻手账"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="待办 0 项"
             android:textColor="#7D7368"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <ListView
-        android:id="@+id/widget_list"
+    <!-- Focus Zone: Top 1-2 Most Urgent / Nearest Tasks -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:divider="#EFE8DC"
-        android:dividerHeight="1dp" />
+        android:gravity="center_vertical"
+        android:orientation="vertical">
 
+        <!-- Urgent Task #1 (Prominent primary row) -->
+        <LinearLayout
+            android:id="@+id/widget_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_card_row_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="6dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/widget_row_1_bar"
+                android:layout_width="3dp"
+                android:layout_height="20dp"
+                android:layout_marginEnd="8dp"
+                android:background="#0E8B67" />
+
+            <TextView
+                android:id="@+id/widget_row_1_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="暂无待办"
+                android:textColor="#24201C"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_row_1_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_badge_accent"
+                android:paddingLeft="6dp"
+                android:paddingTop="2dp"
+                android:paddingRight="6dp"
+                android:paddingBottom="2dp"
+                android:text="今日"
+                android:textColor="#0E8B67"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Urgent Task #2 (Secondary compact row, hidden if only 1 task) -->
+        <LinearLayout
+            android:id="@+id/widget_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="2dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="2dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_row_2_bar"
+                android:layout_width="3dp"
+                android:layout_height="14dp"
+                android:layout_marginEnd="8dp"
+                android:background="#1D4ED8" />
+
+            <TextView
+                android:id="@+id/widget_row_2_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="#554E47"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/widget_row_2_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text=""
+                android:textColor="#8C8275"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- Calm Empty State -->
+        <TextView
+            android:id="@+id/widget_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="近期待办已清零 · 点下方随时速记 ✨"
+            android:textColor="#7D7368"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Single Hero Big Voice Quick-Capture Button (launches translucent overlay directly) -->
     <TextView
-        android:id="@+id/widget_empty"
+        android:id="@+id/widget_btn_voice"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="38dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/widget_voice_btn_bg"
         android:gravity="center"
-        android:text="今日待办已全部完成 ✨"
-        android:textColor="#8C8275"
-        android:textSize="13sp"
-        android:visibility="gone" />
+        android:text="🎙  一键语音速记"
+        android:textColor="#FFFFFF"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
 </LinearLayout>

@@ -7,14 +7,19 @@ import {
   CheckSquare,
   ChevronsRight,
   Download,
+  FileAudio,
   FileText,
   Flag,
   FolderKanban,
   History,
+  ImagePlus,
   Layers,
+  MessageSquarePlus,
+  Mic,
   Paperclip,
   Plus,
   Repeat,
+  Square,
   Trash2,
   Upload,
   UserRoundCheck,
@@ -30,6 +35,7 @@ import {
   type Attachment,
   type Priority,
 } from '@daybook/core';
+import { CrossPlatformVoiceRecorder } from '../ai/voiceCapture';
 import { useDayBook } from '../store/DayBookContext';
 import { MarkdownEditor } from './MarkdownEditor';
 import { RecurrenceEditor } from './RecurrenceEditor';
@@ -90,9 +96,14 @@ export const ItemDetailDrawer: React.FC = () => {
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [recordingMemo, setRecordingMemo] = useState(false);
+  const [snippetOpen, setSnippetOpen] = useState(false);
+  const [snippetText, setSnippetText] = useState('');
   const drawerRef = useRef<HTMLElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const memoRecorderRef = useRef<CrossPlatformVoiceRecorder | null>(null);
 
   useEffect(() => {
     if (!item) return;
@@ -194,6 +205,50 @@ export const ItemDetailDrawer: React.FC = () => {
       e.preventDefault();
       void handleFiles(pastedFiles);
     }
+  };
+
+  const handleToggleMemoRecording = async () => {
+    if (recordingMemo) {
+      setRecordingMemo(false);
+      try {
+        const rec = memoRecorderRef.current;
+        if (!rec) return;
+        const clip = await rec.stop();
+        await handleFiles([clip.file]);
+      } catch {
+        // ignore cancel/error
+      }
+      return;
+    }
+    try {
+      const rec = new CrossPlatformVoiceRecorder();
+      memoRecorderRef.current = rec;
+      await rec.start();
+      setRecordingMemo(true);
+    } catch {
+      setRecordingMemo(false);
+    }
+  };
+
+  const handleAppendSnippet = async () => {
+    const clean = snippetText.trim();
+    if (!clean) return;
+    const stamp = new Date().toLocaleString('zh-CN', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const quoted = clean
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n');
+    const block = `**💬 关联笔记 / 问答（${stamp}）**\n${quoted}`;
+    const nextNotes = item.notesMd.trim() ? `${item.notesMd.trim()}\n\n${block}` : block;
+    await updateItem(item.id, { notesMd: nextNotes });
+    setSnippetText('');
+    setSnippetOpen(false);
   };
 
   const handleDownloadAttachment = async (att: Attachment) => {
@@ -708,22 +763,70 @@ export const ItemDetailDrawer: React.FC = () => {
             />
           </div>
 
-          {/* Attachments */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          {/* Quick Context Attachments: Voice Memo / Screenshot / Q&A Snippet / File */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
                 <Paperclip className="h-3.5 w-3.5 text-[var(--accent)]" />
-                图片与附件 ({itemAttachments.length})
+                关联内容与附件 ({itemAttachments.length})
               </span>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                {uploading ? '保存中...' : '添加'}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleMemoRecording()}
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
+                    recordingMemo
+                      ? 'bg-[var(--rose)] text-white animate-pulse'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'
+                  }`}
+                >
+                  {recordingMemo ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+                  {recordingMemo ? '停止并保存' : '录语音'}
+                </button>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => imageInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  截图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSnippetOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
+                    snippetOpen
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  记问答
+                </button>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploading ? '保存中...' : '文件'}
+                </button>
+              </div>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void handleFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
               <input
                 ref={fileInputRef}
                 type="file"
@@ -738,15 +841,47 @@ export const ItemDetailDrawer: React.FC = () => {
               />
             </div>
 
+            {snippetOpen && (
+              <div className="rounded-2xl border border-[var(--accent)]/40 bg-[var(--bg-paper)] p-3 space-y-2 text-xs">
+                <textarea
+                  rows={3}
+                  value={snippetText}
+                  onChange={(e) => setSnippetText(e.target.value)}
+                  placeholder="粘贴工作笔记、AI 问答片段或聊天记录，自动带时间戳追加到本事项描述中..."
+                  className="w-full rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none resize-none"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSnippetOpen(false)}
+                    className="rounded-lg px-2.5 py-1 text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!snippetText.trim()}
+                    onClick={() => void handleAppendSnippet()}
+                    className="rounded-lg bg-[var(--accent)] px-3 py-1 font-medium text-white disabled:opacity-40"
+                  >
+                    追加到事项
+                  </button>
+                </div>
+              </div>
+            )}
+
             {itemAttachments.length > 0 && (
               <div className="grid grid-cols-2 gap-2">
                 {itemAttachments.map((att) => {
                   const isImage = att.mimeType.startsWith('image/');
+                  const isAudio = att.mimeType.startsWith('audio/') || /\.(m4a|mp3|wav|ogg|aac|webm)$/i.test(att.filename);
                   const url = blobUrls[att.sha256];
                   return (
                     <div
                       key={att.id}
-                      className="overflow-hidden rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)]"
+                      className={`overflow-hidden rounded-2xl border border-[var(--border-warm)] bg-[var(--bg-paper)] ${
+                        isAudio ? 'col-span-2' : ''
+                      }`}
                     >
                       {isImage && url ? (
                         <img
@@ -755,6 +890,11 @@ export const ItemDetailDrawer: React.FC = () => {
                           onClick={() => setLightboxUrl(url)}
                           className="h-24 w-full cursor-zoom-in object-cover"
                         />
+                      ) : isAudio && url ? (
+                        <div className="flex items-center gap-2 bg-[var(--bg-subtle)]/45 px-2.5 py-2">
+                          <FileAudio className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                          <audio controls src={url} className="h-8 flex-1 min-w-0" />
+                        </div>
                       ) : (
                         <div className="flex h-16 items-center justify-center bg-[var(--bg-subtle)]/50 text-[var(--ink-muted)]">
                           <FileText className="h-6 w-6" />

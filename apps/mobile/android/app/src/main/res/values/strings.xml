@@ -4,5 +4,5 @@
     <string name="title_activity_main">派序 veriday</string>
     <string name="package_name">app.daybook.local</string>
     <string name="custom_url_scheme">app.daybook.local</string>
-    <string name="widget_today_description">在手机桌面直接展示派序今日待办与交办事项，支持一键勾选</string>
+    <string name="widget_today_description">4×2 聚焦速记卡片：直接展示最紧急的 1–2 项待办，一键弹出语音速记悬浮窗（免开主 App、免登录）</string>
 </resources>

@@ -2,16 +2,21 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CalendarArrowUp,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Inbox,
+  Mic,
   Repeat,
   Sparkles,
   Sun,
   UserRoundCheck,
 } from 'lucide-react';
 import {
+  addDays,
   buildDailyDigest,
+  expandOccurrencesInRange,
   formatChineseDate,
   getCalendarDayMeta,
   isItemDone,
@@ -39,8 +44,11 @@ export const TodayView: React.FC = () => {
     activeProjects,
     completionLogs,
     postponeItemsBatchToTomorrow,
+    openVoiceCapture,
   } = useDayBook();
   const [showDone, setShowDone] = useState(true);
+  const [showUpcoming, setShowUpcoming] = useState(true);
+  const [showInbox, setShowInbox] = useState(false);
 
   const meta = useMemo(() => getCalendarDayMeta(today), [today]);
 
@@ -106,10 +114,46 @@ export const TodayView: React.FC = () => {
     return Array.from(map.values());
   }, [overdueItems, todayDueItems, todayRecurItems]);
 
+  const upcomingEntries = useMemo(() => {
+    const tomorrow = addDays(today, 1);
+    const horizon = addDays(today, 7);
+    const completedKeys = new Set(
+      completionLogs
+        .filter((l) => !l.deletedAt)
+        .map((l) => `${l.itemId}:${l.occurrenceDate}`),
+    );
+    const res: Array<{ item: Item; dateStr: string; occurrenceDate?: string }> = [];
+    for (const it of activeItems) {
+      if (isItemDone(it, statusMap)) continue;
+      if (it.recurrence) {
+        const occs = expandOccurrencesInRange(it, tomorrow, horizon);
+        const firstPending = occs.find((d) => !completedKeys.has(`${it.id}:${d}`));
+        if (firstPending) {
+          res.push({ item: it, dateStr: firstPending, occurrenceDate: firstPending });
+        }
+      } else {
+        const d = it.dueDate ?? it.startDate;
+        if (d && d >= tomorrow && d <= horizon) {
+          res.push({ item: it, dateStr: d });
+        }
+      }
+    }
+    res.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+    return res;
+  }, [activeItems, completionLogs, statusMap, today]);
+
+  const inboxItems = useMemo(
+    () =>
+      activeItems
+        .filter((it) => !it.recurrence && !it.startDate && !it.dueDate && !isItemDone(it, statusMap))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [activeItems, statusMap],
+  );
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 pb-20 md:pb-8">
       {/* Warm journal header */}
-      <header className="journal-card rounded-3xl p-5 sm:p-6 space-y-4">
+      <header className="journal-card rounded-3xl p-4 sm:p-6 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
@@ -166,7 +210,7 @@ export const TodayView: React.FC = () => {
         {/* Ultimate Brain My Day Wrap-up bar */}
         {unfinishedTodayBatch.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-warm)] pt-3 text-xs">
-            <span className="text-[var(--ink-muted)]">
+            <span className="hidden sm:inline text-[var(--ink-muted)]">
               日终收尾：今日做不完的事可一键顺延到明天，清零收尾不焦虑
             </span>
             <button
@@ -181,8 +225,23 @@ export const TodayView: React.FC = () => {
         )}
       </header>
 
-      {/* Quick capture for today */}
-      <QuickAddBar defaultDate={today} placeholder="记一件今天要做的事，或填「交办给」盯进度..." />
+      {/* Quick Voice AI + Text capture bar */}
+      <div className="space-y-2">
+        <div className="flex items-stretch gap-2">
+          <div className="flex-1 min-w-0">
+            <QuickAddBar defaultDate={today} placeholder="记一件今天要做的事，或点右侧直接语音速记..." />
+          </div>
+          <button
+            type="button"
+            onClick={() => openVoiceCapture(true)}
+            title="一键语音录入 · AI 自动归类（收件箱 / 当天 / 周期）"
+            className="hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-[var(--accent)] px-4 text-xs font-bold text-white shadow-xs hover:bg-[var(--accent-hover)] active:scale-[0.98] transition"
+          >
+            <Mic className="h-4 w-4" />
+            <span>语音速记</span>
+          </button>
+        </div>
+      </div>
 
       {/* Overdue section */}
       {overdueItems.length > 0 && (
@@ -245,6 +304,55 @@ export const TodayView: React.FC = () => {
               <ItemRow key={`del_${it.id}`} item={it} />
             ))}
           </div>
+        </section>
+      )}
+
+      {/* Upcoming next 7 days (great for mobile glance) */}
+      {upcomingEntries.length > 0 && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowUpcoming((v) => !v)}
+            className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+          >
+            {showUpcoming ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <CalendarClock className="h-3.5 w-3.5 text-[var(--accent)]" />
+            近期 7 天预告 ({upcomingEntries.length})
+          </button>
+          {showUpcoming && (
+            <div className="space-y-2">
+              {upcomingEntries.map(({ item, occurrenceDate }) => (
+                <ItemRow
+                  key={`up_${item.id}_${occurrenceDate ?? ''}`}
+                  item={item}
+                  occurrenceDate={occurrenceDate}
+                  compact
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Undated Inbox quick drawer section */}
+      {inboxItems.length > 0 && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowInbox((v) => !v)}
+            className="flex items-center gap-1.5 px-1 text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+          >
+            {showInbox ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <Inbox className="h-3.5 w-3.5 text-[var(--amber)]" />
+            收件箱 · 无日期 ({inboxItems.length})
+          </button>
+          {showInbox && (
+            <div className="space-y-2">
+              {inboxItems.map((it) => (
+                <ItemRow key={`inb_${it.id}`} item={it} compact />
+              ))}
+            </div>
+          )}
         </section>
       )}
 

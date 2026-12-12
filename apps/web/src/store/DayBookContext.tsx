@@ -9,6 +9,7 @@ import {
   applyMoveToRecurrence,
   applySkipToRecurrence,
   buildDailyDigest,
+  buildUrgentWidgetItems,
   formatChineseDate,
   getCalendarDayMeta,
   getCurrentCycleCompletionLog,
@@ -17,7 +18,9 @@ import {
   getRecurrenceAnchor,
   isItemDone,
   newId,
+  normalizeAiCaptureResponse,
   nowIso,
+  parseCaptureTextLocally,
   resolveItemAreaId,
   todayStr,
   type AppSettings,
@@ -36,10 +39,12 @@ import {
   computeSha256Hex,
   createStorageAdapter,
   type LocalSnapshot,
+  type NativeSharedPayload,
   type StorageAdapter,
   type SyncTableName,
   type WidgetPayload,
 } from '../storage/adapter';
+import { analyzeCapture, base64ToFile } from '../ai/voiceCapture';
 import { downloadRemoteBlob, runFullSync, type SyncResult } from '../sync/syncEngine';
 
 export type SyncUiState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -109,6 +114,12 @@ interface DayBookContextValue {
   toast: ToastNotice | null;
   showToast: (message: string, opts?: { undoLabel?: string; onUndo?: () => Promise<void> | void }) => void;
   dismissToast: () => void;
+  voiceCaptureOpen: boolean;
+  voiceCaptureAutoStart: boolean;
+  openVoiceCapture: (autoStart?: boolean) => void;
+  closeVoiceCapture: () => void;
+  pendingShared: NativeSharedPayload | null;
+  setPendingShared: (payload: NativeSharedPayload | null) => void;
   openItemDrawer: (id: string, occurrenceDate?: string | null, force?: boolean) => void;
   openNewItemDrawer: (defaults?: CreateItemInput) => Promise<Item>;
   closeItemDrawer: () => Promise<void>;
@@ -341,8 +352,21 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [draftItemId, setDraftItemId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
+  const [voiceCaptureOpen, setVoiceCaptureOpen] = useState(false);
+  const [voiceCaptureAutoStart, setVoiceCaptureAutoStart] = useState(false);
+  const [pendingShared, setPendingShared] = useState<NativeSharedPayload | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastClosedRef = useRef<{ id: string; at: number } | null>(null);
+
+  const openVoiceCapture = useCallback((autoStart = false) => {
+    setVoiceCaptureAutoStart(autoStart);
+    setVoiceCaptureOpen(true);
+  }, []);
+
+  const closeVoiceCapture = useCallback(() => {
+    setVoiceCaptureOpen(false);
+    setVoiceCaptureAutoStart(false);
+  }, []);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -1249,6 +1273,29 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     if (!ready || !adapter.syncNativeWidget) return;
+    const meta = getCalendarDayMeta(today);
+    const urgentItems = buildUrgentWidgetItems({
+      items,
+      statuses,
+      areas,
+      projects,
+      completionLogs,
+      todayStr: today,
+      limit: 12,
+    });
+
+    const widgetItems: WidgetPayload['items'] = urgentItems.map((u) => ({
+      id: u.id,
+      title: u.title,
+      tagColor: u.tagColor,
+      subtitle: u.subtitle,
+      urgencyLabel: u.urgencyLabel,
+      urgencyTone: u.urgencyTone,
+      isRecurring: u.isRecurring,
+      isOverdue: u.isOverdue,
+      occurrenceDate: u.occurrenceDate,
+    }));
+
     const digest = buildDailyDigest({
       items,
       statuses,
@@ -1257,49 +1304,41 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       completionLogs,
       todayStr: today,
     });
-    const areaMap = new Map(areas.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
-    const projectMap = new Map(projects.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
-    const itemMap = new Map(items.map((it) => [it.id, it]));
-    const meta = getCalendarDayMeta(today);
-
-    const mergedEntries = [
-      ...digest.overdue.map((e) => ({ ...e, isOverdue: true })),
-      ...digest.todayDue.map((e) => ({ ...e, isOverdue: false })),
-      ...digest.todayRecurring.map((e) => ({ ...e, isOverdue: false })),
-    ];
-
-    const seen = new Set<string>();
-    const widgetItems: WidgetPayload['items'] = [];
-    for (const entry of mergedEntries) {
-      if (seen.has(entry.itemId)) continue;
-      seen.add(entry.itemId);
-      const raw = itemMap.get(entry.itemId);
-      const effAreaId = raw ? resolveItemAreaId(raw, projectMap) : null;
-      const area = effAreaId ? areaMap.get(effAreaId) : undefined;
-      const parts: string[] = [];
-      if (entry.isOverdue) parts.push(`逾期 ${entry.overdueDays} 天`);
-      if (entry.assignee) parts.push(`交办·${entry.assignee}`);
-      if (entry.recurrenceLabel) parts.push(entry.recurrenceLabel);
-      if (entry.areaName) parts.push(entry.areaName);
-
-      widgetItems.push({
-        id: entry.itemId,
-        title: entry.title,
-        tagColor: area?.color ?? '#0E8B67',
-        subtitle: parts.join(' · '),
-        isRecurring: entry.isRecurring,
-        isOverdue: entry.isOverdue,
-        occurrenceDate: entry.dueDate ?? today,
-      });
-    }
+    const todayTotal =
+      digest.overdue.length + digest.todayDue.length + digest.todayRecurring.length;
 
     void adapter.syncNativeWidget({
       dateStr: today,
       dateLabel: formatChineseDate(today),
       lunarLabel: meta.lunarFullText,
-      items: widgetItems.slice(0, 15),
+      totalPending: todayTotal,
+      items: widgetItems,
     });
   }, [ready, adapter, items, statuses, areas, projects, completionLogs, today]);
+
+  // Sync AI + Area/Project metadata to Android SharedPreferences so translucent desktop QuickCaptureActivity can parse immediately
+  useEffect(() => {
+    if (!ready || !adapter.syncNativeAiConfig) return;
+    const activeAreaBriefs = areas
+      .filter((a) => !a.deletedAt)
+      .map((a) => ({ id: a.id, name: a.name, color: a.color }));
+    const activeProjBriefs = projects
+      .filter((p) => !p.deletedAt && !p.archivedAt)
+      .slice(0, 20)
+      .map((p) => ({ id: p.id, name: p.name }));
+    void adapter.syncNativeAiConfig({
+      syncServerUrl: settings.syncServerUrl ?? '',
+      syncAuthToken: settings.syncAuthToken ?? '',
+      aiMode: settings.aiMode ?? 'auto',
+      aiProvider: settings.aiProvider ?? 'openai_compat',
+      aiBaseUrl: settings.aiBaseUrl ?? '',
+      aiApiKey: settings.aiApiKey ?? '',
+      aiChatModel: settings.aiChatModel ?? '',
+      aiAsrModel: settings.aiAsrModel ?? '',
+      areas: activeAreaBriefs,
+      projects: activeProjBriefs,
+    });
+  }, [ready, adapter, settings, areas, projects]);
 
   const addSubtask = useCallback(
     async (itemId: string, title: string) => {
@@ -1397,6 +1436,114 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [adapter],
   );
+
+  // Drain pending captures, system share payloads, and widget launch actions from Android native layer
+  useEffect(() => {
+    if (!ready) return;
+    let draining = false;
+    const drainNativeQueues = async () => {
+      if (draining) return;
+      draining = true;
+      try {
+        if (adapter.consumeNativeCaptures) {
+          const captures = await adapter.consumeNativeCaptures();
+          for (const cap of captures) {
+            const snap = snapshotRef.current;
+            const liveAreas = snap.areas.filter((a) => !a.deletedAt);
+            const liveProjects = snap.projects.filter((p) => !p.deletedAt && !p.archivedAt);
+            const audioFile = cap.audioBase64
+              ? base64ToFile(
+                  cap.audioBase64,
+                  cap.audioFilename || `voice-${Date.now()}.m4a`,
+                  cap.audioMime || 'audio/mp4',
+                )
+              : null;
+
+            let parsedTask;
+            if (cap.parsedJson) {
+              parsedTask = normalizeAiCaptureResponse(
+                cap.parsedJson,
+                cap.text || '语音速记事项',
+                today,
+                liveAreas,
+                liveProjects,
+              );
+            } else {
+              const res = await analyzeCapture({
+                text: cap.text,
+                audioFile,
+                today,
+                areas: liveAreas,
+                projects: liveProjects,
+                settings: snap.settings,
+              });
+              parsedTask = res.parsed;
+            }
+
+            if (!parsedTask) {
+              parsedTask = parseCaptureTextLocally(
+                cap.text || '语音速记事项',
+                today,
+                liveAreas,
+                liveProjects,
+              );
+            }
+
+            const created = await createItem({
+              title: parsedTask.title || '语音速记事项',
+              notesMd: parsedTask.notesMd,
+              statusId: parsedTask.assignee ? STATUS_IDS.DELEGATED : parsedTask.statusId,
+              priority: parsedTask.priority,
+              assignee: parsedTask.assignee,
+              areaId: parsedTask.areaId,
+              projectId: parsedTask.projectId,
+              startDate: parsedTask.startDate,
+              dueDate: parsedTask.dueDate,
+              recurrence: parsedTask.recurrence,
+            });
+
+            if (audioFile) {
+              await addAttachment(created.id, audioFile);
+            }
+          }
+          if (captures.length > 0) {
+            showToast(`✓ 已同步桌面速记 ${captures.length} 条`);
+          }
+        }
+
+        if (adapter.consumeNativeSharedContent) {
+          const shared = await adapter.consumeNativeSharedContent();
+          if (shared && (shared.text || shared.subject || (shared.files && shared.files.length > 0))) {
+            setPendingShared(shared);
+          }
+        }
+
+        if (adapter.consumeNativeLaunchAction) {
+          const launch = await adapter.consumeNativeLaunchAction();
+          if (launch?.action === 'open_item' && launch.itemId) {
+            openItemDrawer(launch.itemId, launch.occurrenceDate ?? null, true);
+          } else if (launch?.action === 'voice_capture') {
+            openVoiceCapture(true);
+          } else if (launch?.action === 'quick_add') {
+            openVoiceCapture(false);
+          }
+        }
+      } finally {
+        draining = false;
+      }
+    };
+
+    void drainNativeQueues();
+    const onNativeEvent = () => void drainNativeQueues();
+    window.addEventListener('focus', onNativeEvent);
+    window.addEventListener('veridayShareReceived', onNativeEvent);
+    window.addEventListener('veridayLaunchAction', onNativeEvent);
+    return () => {
+      window.removeEventListener('focus', onNativeEvent);
+      window.removeEventListener('veridayShareReceived', onNativeEvent);
+      window.removeEventListener('veridayLaunchAction', onNativeEvent);
+    };
+  }, [ready, adapter, today, createItem, addAttachment, openItemDrawer, openVoiceCapture, showToast]);
 
   const upsertStatus = useCallback(
     async (input: Partial<Status> & { name: string }) => {
@@ -1784,6 +1931,12 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     toast,
     showToast,
     dismissToast,
+    voiceCaptureOpen,
+    voiceCaptureAutoStart,
+    openVoiceCapture,
+    closeVoiceCapture,
+    pendingShared,
+    setPendingShared,
     openItemDrawer,
     openNewItemDrawer,
     closeItemDrawer,

@@ -11,6 +11,11 @@ import {
   type SyncPushRequest,
   type WebhookSettings,
 } from '@daybook/core';
+import {
+  runServerAiParseCapture,
+  type ParseCaptureRequestBody,
+  type ServerAiConfig,
+} from './aiProxy.js';
 import { DayBookServerDb } from './db.js';
 import { dispatchDigestToChannels } from './webhook.js';
 
@@ -21,6 +26,7 @@ export interface ServerConfig {
   allowInsecureLocal?: boolean;
   maxBlobBytes?: number;
   fetchImpl?: typeof fetch;
+  ai?: ServerAiConfig;
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -83,14 +89,22 @@ export async function createServerApp(config: ServerConfig): Promise<{
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Device-Id'],
   });
 
-  // Accept raw binary payloads for attachment blob uploads
+  // Accept raw binary payloads for attachment blob uploads (images, audio recordings, PDFs, generic)
+  const bufferParser = (
+    _req: unknown,
+    body: Buffer,
+    done: (err: Error | null, parsed?: Buffer) => void,
+  ) => {
+    done(null, body);
+  };
   app.addContentTypeParser(
-    ['application/octet-stream', 'image/*', 'application/pdf', 'text/plain'],
+    ['application/octet-stream', 'application/pdf', 'text/plain'],
     { parseAs: 'buffer' },
-    (_req, body, done) => {
-      done(null, body);
-    },
+    bufferParser,
   );
+  app.addContentTypeParser(/^image\//, { parseAs: 'buffer' }, bufferParser);
+  app.addContentTypeParser(/^audio\//, { parseAs: 'buffer' }, bufferParser);
+  app.addContentTypeParser(/^video\//, { parseAs: 'buffer' }, bufferParser);
 
   // Single-user Bearer authentication hook (skip /api/health)
   app.addHook('onRequest', async (request, reply) => {
@@ -111,8 +125,20 @@ export async function createServerApp(config: ServerConfig): Promise<{
     service: 'daybook-server',
     version: APP_VERSION,
     latestSeq: db.getCurrentSeq(),
+    aiAvailable: Boolean(config.ai?.apiKey?.trim()),
     serverTime: nowIso(),
   }));
+
+  app.post<{ Body: ParseCaptureRequestBody }>('/api/ai/parse-capture', async (request) => {
+    const body = request.body ?? {};
+    const all = db.getAllData();
+    const mergedBody: ParseCaptureRequestBody = {
+      ...body,
+      areas: body.areas?.length ? body.areas : all.areas.filter((a) => !a.deletedAt),
+      projects: body.projects?.length ? body.projects : all.projects.filter((p) => !p.deletedAt),
+    };
+    return runServerAiParseCapture(mergedBody, config.ai, config.fetchImpl ?? fetch);
+  });
 
   app.post<{ Body: SyncPushRequest }>('/api/sync/push', async (request) => {
     const body = request.body ?? { deviceId: 'unknown', changes: {} };

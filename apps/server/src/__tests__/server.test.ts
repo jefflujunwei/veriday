@@ -223,6 +223,105 @@ describe('DayBook private sync server', () => {
       });
       expect(backup.statusCode).toBe(200);
       expect(backup.json().version).toBe(2);
+
+      // Audio blob upload & download works seamlessly
+      const audioBytes = Buffer.from('fake-m4a-voice-clip-bytes');
+      const audioHash = crypto.createHash('sha256').update(audioBytes).digest('hex');
+      const audioPut = await app.inject({
+        method: 'PUT',
+        url: `/api/blobs/${audioHash}`,
+        headers: { ...authHeaders, 'content-type': 'audio/mp4' },
+        payload: audioBytes,
+      });
+      expect(audioPut.statusCode).toBe(200);
+      expect(audioPut.json().sha256).toBe(audioHash);
+
+      // AI parse-capture gracefully falls back to local NLP when server AI key is not set
+      const aiFallback = await app.inject({
+        method: 'POST',
+        url: '/api/ai/parse-capture',
+        headers: authHeaders,
+        payload: {
+          text: '每个月第一个工作日提醒我核对月薪',
+          today: '2026-12-13',
+        },
+      });
+      expect(aiFallback.statusCode).toBe(200);
+      expect(aiFallback.json().fallback).toBe(true);
+      expect(aiFallback.json().parsed.bucket).toBe('recurring');
+    } finally {
+      stopScheduler();
+      await app.close();
+      db.close();
+    }
+  });
+
+  it('proxies voice/text AI parsing when server AI config is enabled', async () => {
+    const dataDir = makeTempDir();
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/audio/transcriptions')) {
+        return new Response(JSON.stringify({ text: '今天下午找张三确认合同，很急' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  transcript: '今天下午找张三确认合同，很急',
+                  bucket: 'dated',
+                  title: '确认合同',
+                  date: '2026-12-13',
+                  priority: 'high',
+                  assignee: '张三',
+                  areaId: 'area_work',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const { app, db, stopScheduler } = await createServerApp({
+      dataDir,
+      authSecret: 'ai-token',
+      fetchImpl: mockFetch,
+      ai: {
+        provider: 'openai_compat',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test',
+        chatModel: 'qwen-test',
+        asrModel: 'sensevoice-test',
+      },
+    });
+
+    try {
+      const health = await app.inject({ method: 'GET', url: '/api/health' });
+      expect(health.json().aiAvailable).toBe(true);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/ai/parse-capture',
+        headers: { authorization: 'Bearer ai-token' },
+        payload: {
+          audioBase64: Buffer.from('mock-audio').toString('base64'),
+          audioMime: 'audio/mp4',
+          today: '2026-12-13',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.fallback).toBe(false);
+      expect(body.parsed.bucket).toBe('dated');
+      expect(body.parsed.assignee).toBe('张三');
+      expect(body.parsed.priority).toBe('high');
+      expect(body.parsed.title).toBe('确认合同');
     } finally {
       stopScheduler();
       await app.close();

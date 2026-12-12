@@ -11,6 +11,7 @@ import {
   buildDailyDigest,
   buildHeatmapData,
   buildReviewSummary,
+  buildUrgentWidgetItems,
   deriveAreaPaletteFromHex,
   expandOccurrencesInRange,
   formatDigestMarkdown,
@@ -23,6 +24,8 @@ import {
   getUpcomingOccurrences,
   isChineseWorkday,
   mergeItemLww,
+  normalizeAiCaptureResponse,
+  parseCaptureTextLocally,
   solarFromLunar,
   type CompletionLog,
   type Item,
@@ -485,5 +488,102 @@ describe('Area-Project-Task sync merge, digest, and review summary', () => {
     // Invalid hex falls back cleanly
     const fallback = deriveAreaPaletteFromHex('not-a-color');
     expect(fallback.color).toBe(AREA_COLOR_PRESETS[0].color);
+  });
+
+  it('classifies Chinese voice captures into inbox, dated, and recurring tasks with elements', () => {
+    const today = '2026-12-13'; // Sunday
+
+    // 1. Undated -> Inbox
+    const inboxTask = parseCaptureTextLocally(
+      '回头找时间看看服务器续费合同',
+      today,
+      DEFAULT_AREAS,
+    );
+    expect(inboxTask.bucket).toBe('inbox');
+    expect(inboxTask.dueDate).toBeNull();
+    expect(inboxTask.startDate).toBeNull();
+    expect(inboxTask.assignee).toBeNull();
+    expect(inboxTask.areaId).toBe('area_work');
+
+    // 2. Today + urgent + assignee -> Dated & Delegated
+    const todayTask = parseCaptureTextLocally(
+      '今天下午找张三把美中嘉和合同盖章发出去，非常急',
+      today,
+      DEFAULT_AREAS,
+    );
+    expect(todayTask.bucket).toBe('dated');
+    expect(todayTask.dueDate).toBe(today);
+    expect(todayTask.assignee).toBe('张三');
+    expect(todayTask.statusId).toBe(STATUS_IDS.DELEGATED);
+    expect(todayTask.priority).toBe('high');
+    expect(todayTask.areaId).toBe('area_work');
+
+    // 3. Recurring (nth workday)
+    const recurWorkday = parseCaptureTextLocally(
+      '每个月第一个工作日提醒我核对月薪发工资',
+      today,
+      DEFAULT_AREAS,
+    );
+    expect(recurWorkday.bucket).toBe('recurring');
+    expect(recurWorkday.recurrence?.mode).toBe('fixed_solar');
+    if (recurWorkday.recurrence?.mode === 'fixed_solar') {
+      expect(recurWorkday.recurrence.monthlyKind).toBe('nth_workday');
+      expect(recurWorkday.recurrence.monthlyNth).toBe(1);
+    }
+    expect(recurWorkday.areaId).toBe('area_finance');
+
+    // 4. Recurring (weekly Mon/Wed/Fri)
+    const recurWeekly = parseCaptureTextLocally('每周一三五晚上锻炼健身', today, DEFAULT_AREAS);
+    expect(recurWeekly.bucket).toBe('recurring');
+    if (recurWeekly.recurrence?.mode === 'fixed_solar') {
+      expect(recurWeekly.recurrence.byWeekday).toEqual([1, 3, 5]);
+    }
+    expect(recurWeekly.areaId).toBe('area_health');
+
+    // 5. AI JSON normalization & fallback
+    const aiParsed = normalizeAiCaptureResponse(
+      '```json\n{"transcript":"明天发周报","bucket":"dated","title":"发送项目周报","date":"2026-12-14","priority":"medium","assignee":null,"areaId":"area_work"}\n```',
+      '明天发周报',
+      today,
+      DEFAULT_AREAS,
+    );
+    expect(aiParsed.source).toBe('ai');
+    expect(aiParsed.bucket).toBe('dated');
+    expect(aiParsed.dueDate).toBe('2026-12-14');
+    expect(aiParsed.title).toBe('发送项目周报');
+    expect(aiParsed.areaId).toBe('area_work');
+  });
+
+  it('ranks urgent widget items: overdue > high-priority today > today > nearest upcoming', () => {
+    const today = '2026-12-13';
+    const items: Item[] = [
+      makeItem({ id: 'upcoming', title: '后天开会', dueDate: '2026-12-15', startDate: '2026-12-15' }),
+      makeItem({ id: 'today_normal', title: '今日普通', dueDate: today, startDate: today }),
+      makeItem({
+        id: 'today_high',
+        title: '今日紧急',
+        priority: 'high',
+        dueDate: today,
+        startDate: today,
+      }),
+      makeItem({
+        id: 'overdue',
+        title: '逾期合同',
+        dueDate: '2026-12-11',
+        startDate: '2026-12-11',
+      }),
+    ];
+    const ranked = buildUrgentWidgetItems({
+      items,
+      statuses: DEFAULT_STATUSES,
+      areas: DEFAULT_AREAS,
+      completionLogs: [],
+      todayStr: today,
+      limit: 4,
+    });
+    expect(ranked.map((r) => r.id)).toEqual(['overdue', 'today_high', 'today_normal', 'upcoming']);
+    expect(ranked[0].urgencyLabel).toBe('逾期2天');
+    expect(ranked[1].urgencyLabel).toBe('高优·今日');
+    expect(ranked[3].urgencyLabel).toBe('后天');
   });
 });

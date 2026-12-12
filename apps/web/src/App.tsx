@@ -8,6 +8,7 @@ import {
   Columns3,
   GripVertical,
   ListTodo,
+  Mic,
   MoreHorizontal,
   Palette,
   PanelLeftOpen,
@@ -26,7 +27,9 @@ import { BrandMark } from './components/BrandMark';
 import { CardContextMenu } from './components/CardContextMenu';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { ShareAttachSheet } from './components/ShareAttachSheet';
 import { ToastBar } from './components/ToastBar';
+import { VoiceCaptureModal } from './components/VoiceCaptureModal';
 import { DayBookProvider, useDayBook } from './store/DayBookContext';
 import { ArchiveView } from './views/ArchiveView';
 import { CalendarView } from './views/CalendarView';
@@ -82,7 +85,7 @@ const THEME_LABELS: Record<ThemeMode, string> = {
 
 const NAV_META_MAP = new Map<NavTab, NavMeta>(DEFAULT_NAV_ITEMS.map((item) => [item.id, item]));
 const DEFAULT_NAV_ORDER: NavTab[] = DEFAULT_NAV_ITEMS.map((item) => item.id);
-const MOBILE_PRIMARY_TABS: NavTab[] = ['calendar', 'todo', 'board', 'delegated'];
+const MOBILE_PRIMARY_TABS: NavTab[] = ['today', 'todo', 'calendar'];
 
 const STORAGE_KEY_NAV_ORDER = 'veriday_sidebar_nav_order_v1';
 const STORAGE_KEY_SIDEBAR_PINNED = 'veriday_sidebar_pinned_v1';
@@ -125,9 +128,23 @@ const MainShell: React.FC = () => {
     deletedProjects,
     triggerSyncNow,
     updateSettings,
+    voiceCaptureOpen,
+    voiceCaptureAutoStart,
+    openVoiceCapture,
+    closeVoiceCapture,
+    pendingShared,
+    setPendingShared,
   } = useDayBook();
 
-  const [activeTab, setActiveTab] = useState<NavTab>('calendar');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || Boolean(window.Capacitor?.isNativePlatform?.()))
+    ) {
+      return 'today';
+    }
+    return 'calendar';
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
@@ -483,6 +500,15 @@ const MainShell: React.FC = () => {
             {renderSyncBadge()}
             <button
               type="button"
+              onClick={() => openVoiceCapture(true)}
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs active:scale-95 transition"
+              aria-label="一键语音速记"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>语音</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] p-1.5 text-[var(--ink-secondary)]"
               aria-label="设置"
@@ -610,8 +636,25 @@ const MainShell: React.FC = () => {
         </div>
       )}
 
+      {/* Mobile Thumb-Friendly Floating Voice Capture Button (FAB) */}
+      <button
+        type="button"
+        onClick={() => openVoiceCapture(true)}
+        aria-label="一键语音速记"
+        title="一键语音 / AI 速记"
+        className="fixed bottom-[72px] right-4 z-30 flex md:hidden h-13 w-13 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-lg shadow-[var(--accent)]/35 active:scale-95 transition"
+      >
+        <Mic className="h-6 w-6" />
+      </button>
+
       <CardContextMenu />
       <ToastBar />
+      <VoiceCaptureModal
+        open={voiceCaptureOpen}
+        autoStartRecording={voiceCaptureAutoStart}
+        onClose={closeVoiceCapture}
+      />
+      <ShareAttachSheet shared={pendingShared} onClose={() => setPendingShared(null)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
