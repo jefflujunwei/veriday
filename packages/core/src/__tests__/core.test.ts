@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AREA_COLOR_PRESETS,
   DEFAULT_AREAS,
   DEFAULT_STATUSES,
   STATUS_IDS,
@@ -10,6 +11,7 @@ import {
   buildDailyDigest,
   buildHeatmapData,
   buildReviewSummary,
+  deriveAreaPaletteFromHex,
   expandOccurrencesInRange,
   formatDigestMarkdown,
   formatRecurrenceSummary,
@@ -463,5 +465,25 @@ describe('Area-Project-Task sync merge, digest, and review summary', () => {
       activeCount: 1,
       overdueCount: 1,
     });
+  });
+
+  it('provides 16 distinct high-contrast area presets and custom hex derivation', () => {
+    expect(AREA_COLOR_PRESETS.length).toBe(16);
+    const uniqueColors = new Set(AREA_COLOR_PRESETS.map((p) => p.color.toLowerCase()));
+    expect(uniqueColors.size).toBe(16);
+
+    const vivid = deriveAreaPaletteFromHex('#1D4ED8');
+    expect(vivid.color).toBe('#1D4ED8');
+    expect(vivid.cardBgLight).toMatch(/^#[0-9A-F]{6}$/);
+    expect(vivid.cardBgDark).toMatch(/^#[0-9A-F]{6}$/);
+
+    // Very bright hex should automatically darken accent for text contrast
+    const bright = deriveAreaPaletteFromHex('#FFFF00');
+    expect(bright.color).not.toBe('#FFFF00');
+    expect(bright.cardBgLight).toMatch(/^#[0-9A-F]{6}$/);
+
+    // Invalid hex falls back cleanly
+    const fallback = deriveAreaPaletteFromHex('not-a-color');
+    expect(fallback.color).toBe(AREA_COLOR_PRESETS[0].color);
   });
 });

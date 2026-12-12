@@ -10,9 +10,11 @@ import {
   FolderKanban,
   Layers,
   List,
+  Palette,
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AREA_COLOR_PRESETS,
@@ -21,11 +23,13 @@ import {
   diffDays,
   getCurrentCycleCompletionLog,
   isItemDone,
+  type Area,
   type Item,
   type Priority,
   type Project,
   type ProjectStatus,
 } from '@daybook/core';
+import { AreaColorPalette } from '../components/AreaColorPalette';
 import { ItemRow } from '../components/ItemRow';
 import { MarkdownEditor } from '../components/MarkdownEditor';
 import { QuickAddBar } from '../components/QuickAddBar';
@@ -65,6 +69,7 @@ export const TodoListView: React.FC = () => {
     unarchiveProject,
     deleteProject,
     archiveAllDoneItems,
+    showToast,
   } = useDayBook();
 
   const [viewMode, setViewMode] = useState<ViewMode>('timeline');
@@ -80,10 +85,16 @@ export const TodoListView: React.FC = () => {
   const [standaloneExpanded, setStandaloneExpanded] = useState(true);
   const [collapsedBuckets, setCollapsedBuckets] = useState<Record<string, boolean>>({});
 
-  // Inline create Area / Project forms
+  // Inline create / edit Area & Project forms
   const [addingArea, setAddingArea] = useState(false);
   const [newAreaName, setNewAreaName] = useState('');
-  const [newAreaPresetIdx, setNewAreaPresetIdx] = useState(0);
+  const [newAreaPalette, setNewAreaPalette] = useState(() => ({
+    color: AREA_COLOR_PRESETS[0].color,
+    cardBgLight: AREA_COLOR_PRESETS[0].cardBgLight,
+    cardBgDark: AREA_COLOR_PRESETS[0].cardBgDark,
+  }));
+  const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
+  const [editingAreaName, setEditingAreaName] = useState('');
 
   const [addingProject, setAddingProject] = useState(false);
   const [newProjName, setNewProjName] = useState('');
@@ -229,15 +240,24 @@ export const TodoListView: React.FC = () => {
   const handleCreateArea = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAreaName.trim()) return;
-    const preset = AREA_COLOR_PRESETS[newAreaPresetIdx] ?? AREA_COLOR_PRESETS[0];
     await upsertArea({
       name: newAreaName.trim(),
-      color: preset.color,
-      cardBgLight: preset.cardBgLight,
-      cardBgDark: preset.cardBgDark,
+      color: newAreaPalette.color,
+      cardBgLight: newAreaPalette.cardBgLight,
+      cardBgDark: newAreaPalette.cardBgDark,
     });
+    showToast(`已新建领域「${newAreaName.trim()}」`);
     setNewAreaName('');
     setAddingArea(false);
+  };
+
+  const openAreaColorEditor = (area: Area) => {
+    if (editingAreaId === area.id) {
+      setEditingAreaId(null);
+      return;
+    }
+    setEditingAreaId(area.id);
+    setEditingAreaName(area.name);
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -550,36 +570,25 @@ export const TodoListView: React.FC = () => {
       {addingArea && (
         <form
           onSubmit={handleCreateArea}
-          className="journal-card rounded-2xl p-4 flex flex-wrap items-center gap-3 text-xs"
+          className="journal-card rounded-2xl p-4 space-y-3 text-xs"
         >
-          <input
-            type="text"
-            value={newAreaName}
-            onChange={(e) => setNewAreaName(e.target.value)}
-            placeholder="新领域名称（如：副业、旅行）"
-            className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-sm focus:border-[var(--accent)] focus:outline-none"
-            autoFocus
-          />
-          <div className="flex items-center gap-1.5">
-            {AREA_COLOR_PRESETS.map((p, idx) => (
-              <button
-                key={p.name}
-                type="button"
-                title={p.name}
-                onClick={() => setNewAreaPresetIdx(idx)}
-                className={`h-6 w-6 rounded-full border-2 transition ${
-                  newAreaPresetIdx === idx ? 'scale-110 ring-2 ring-[var(--ink-primary)]' : ''
-                }`}
-                style={{ backgroundColor: p.cardBgLight, borderColor: p.color }}
-              />
-            ))}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="text"
+              value={newAreaName}
+              onChange={(e) => setNewAreaName(e.target.value)}
+              placeholder="新领域名称（如：副业、旅行）"
+              className="flex-1 min-w-[180px] rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] transition"
+            >
+              保存领域
+            </button>
           </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white"
-          >
-            保存领域
-          </button>
+          <AreaColorPalette selectedColor={newAreaPalette.color} onSelect={setNewAreaPalette} />
         </form>
       )}
 
@@ -703,9 +712,9 @@ export const TodoListView: React.FC = () => {
                     active
                       ? { backgroundColor: area.color, color: '#fff' }
                       : {
-                          backgroundColor: area.cardBgLight,
+                          backgroundColor: getAreaCardSurface(area).bg,
                           color: area.color,
-                          border: `1px solid ${area.color}38`,
+                          border: `1px solid ${area.color}55`,
                         }
                   }
                 >
@@ -715,62 +724,183 @@ export const TodoListView: React.FC = () => {
             })}
           </div>
         ) : (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
               <span className="inline-flex items-center gap-1 font-medium">
                 <Layers className="h-3 w-3 text-[var(--accent)]" />
-                领域 Areas（点击按领域筛选项目与任务）
+                领域 Areas（点击筛选，点调色盘图标调整已有领域颜色）
               </span>
-              {selectedAreaId && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAreaId(null)}
-                  className="text-[var(--accent)] hover:underline"
-                >
-                  查看全部领域
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {selectedAreaId &&
+                  (() => {
+                    const sel = activeAreas.find((a) => a.id === selectedAreaId);
+                    if (!sel) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => openAreaColorEditor(sel)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-subtle)] px-2 py-0.5 font-medium text-[var(--ink-primary)] hover:text-[var(--accent)] transition"
+                      >
+                        <Palette className="h-3 w-3" />
+                        调整「{sel.name}」颜色
+                      </button>
+                    );
+                  })()}
+                {selectedAreaId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAreaId(null)}
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    查看全部领域
+                  </button>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               {activeAreas.map((area) => {
                 const surface = getAreaCardSurface(area);
                 const selected = selectedAreaId === area.id;
+                const isEditing = editingAreaId === area.id;
                 const projCnt = activeProjects.filter((p) => p.areaId === area.id).length;
                 const openTaskCnt = activeItems.filter(
                   (it) => getEffectiveArea(it)?.id === area.id && !isEffDone(it),
                 ).length;
 
                 return (
-                  <button
+                  <div
                     key={area.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedAreaId(selected ? null : area.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedAreaId(selected ? null : area.id);
+                      }
+                    }}
                     style={{
                       backgroundColor: surface.bg,
-                      borderColor: selected ? area.color : surface.border,
+                      borderTopColor: selected || isEditing ? area.color : surface.border,
+                      borderRightColor: selected || isEditing ? area.color : surface.border,
+                      borderBottomColor: selected || isEditing ? area.color : surface.border,
+                      borderLeftColor: area.color,
+                      borderLeftWidth: 3,
                     }}
-                    className={`rounded-2xl border px-3 py-2.5 text-left transition hover:shadow-xs ${
-                      selected ? 'ring-2' : ''
+                    className={`group/area relative cursor-pointer rounded-2xl border px-3 py-2.5 text-left transition hover:shadow-xs ${
+                      selected || isEditing ? 'ring-2' : ''
                     }`}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="h-2 w-2 rounded-full shrink-0"
-                        style={{ backgroundColor: area.color }}
-                      />
-                      <span className="truncate text-xs font-bold" style={{ color: area.color }}>
-                        {area.name}
-                      </span>
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: area.color }}
+                        />
+                        <span className="truncate text-xs font-bold" style={{ color: area.color }}>
+                          {area.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        title={`调整「${area.name}」颜色与名称`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openAreaColorEditor(area);
+                        }}
+                        className={`rounded-lg p-1 transition ${
+                          isEditing
+                            ? 'bg-[var(--bg-card)] text-[var(--accent)] opacity-100 shadow-2xs'
+                            : 'text-[var(--ink-secondary)] opacity-60 hover:bg-[var(--bg-card)]/85 hover:text-[var(--ink-primary)] hover:opacity-100'
+                        }`}
+                      >
+                        <Palette className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-[var(--ink-secondary)] tabular-nums">
                       <span>{projCnt} 项目</span>
                       <span>·</span>
                       <span>{openTaskCnt} 待办</span>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
+
+            {/* Inline existing Area color & name editor */}
+            {(() => {
+              const editingArea = activeAreas.find((a) => a.id === editingAreaId) ?? null;
+              if (!editingArea) return null;
+              const previewSurface = getAreaCardSurface(editingArea);
+              return (
+                <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-paper)] p-3 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[var(--ink-primary)]">
+                        调整已有领域：
+                      </span>
+                      <input
+                        type="text"
+                        value={editingAreaName}
+                        onChange={(e) => setEditingAreaName(e.target.value)}
+                        onBlur={() => {
+                          const trimmed = editingAreaName.trim();
+                          if (trimmed && trimmed !== editingArea.name) {
+                            void upsertArea({ id: editingArea.id, name: trimmed });
+                            showToast(`已重命名领域为「${trimmed}」`);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const trimmed = editingAreaName.trim();
+                            if (trimmed && trimmed !== editingArea.name) {
+                              void upsertArea({ id: editingArea.id, name: trimmed });
+                              showToast(`已重命名领域为「${trimmed}」`);
+                            }
+                          }
+                        }}
+                        className="w-36 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <span
+                        className="inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: previewSurface.bg,
+                          borderTopColor: previewSurface.border,
+                          borderRightColor: previewSurface.border,
+                          borderBottomColor: previewSurface.border,
+                          borderLeftColor: previewSurface.accent,
+                          borderLeftWidth: 3,
+                          color: previewSurface.accent,
+                        }}
+                      >
+                        卡片效果预览
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingAreaId(null)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                    >
+                      <X className="h-3 w-3" /> 完成
+                    </button>
+                  </div>
+
+                  <AreaColorPalette
+                    selectedColor={editingArea.color}
+                    onSelect={(palette) => {
+                      void upsertArea({
+                        id: editingArea.id,
+                        name: editingAreaName.trim() || editingArea.name,
+                        color: palette.color,
+                        cardBgLight: palette.cardBgLight,
+                        cardBgDark: palette.cardBgDark,
+                      });
+                      showToast(`已更新「${editingAreaName.trim() || editingArea.name}」的配色`);
+                    }}
+                  />
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

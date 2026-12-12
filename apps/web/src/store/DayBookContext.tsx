@@ -11,6 +11,7 @@ import {
   buildDailyDigest,
   formatChineseDate,
   getCalendarDayMeta,
+  getCurrentCycleCompletionLog,
   getNextOccurrenceDate,
   getNextPendingOccurrenceDate,
   getRecurrenceAnchor,
@@ -122,6 +123,7 @@ interface DayBookContextValue {
   restoreItem: (id: string) => Promise<void>;
   permanentlyDeleteItem: (id: string) => Promise<void>;
   toggleItemComplete: (item: Item, occurrenceDate?: string, note?: string | null) => Promise<void>;
+  changeItemStatus: (item: Item, targetStatusId: string, occurrenceDate?: string) => Promise<void>;
   moveRecurringOccurrence: (id: string, fromDate: string, toDate: string) => Promise<void>;
   skipRecurringOccurrence: (id: string, occurrenceDate: string) => Promise<void>;
   postponeItemToTomorrow: (item: Item, occurrenceDate?: string) => Promise<void>;
@@ -191,7 +193,7 @@ function buildStarterData(today: string): { projects: Project[]; items: Item[] }
     {
       id: newId('item'),
       title: '服务器采购合同',
-      notesMd: '双击卡片可直接编辑，右键卡片可秒改状态、切换领域底色或设优先级。',
+      notesMd: '单击卡片即可打开详情编辑，点击状态标签可直接切换状态，右键卡片可切换领域底色或设优先级。',
       statusId: STATUS_IDS.DELEGATED,
       priority: 'high',
       assignee: '张三',
@@ -959,6 +961,65 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [persistRecord, showToast, today, updateItem],
   );
 
+  const changeItemStatus = useCallback(
+    async (item: Item, targetStatusId: string, occurrenceDate?: string) => {
+      const statusMap = new Map(snapshotRef.current.statuses.map((s) => [s.id, s]));
+      const targetStatus = statusMap.get(targetStatusId);
+      if (!targetStatus) return;
+
+      if (item.recurrence) {
+        const doneLog = getCurrentCycleCompletionLog(
+          item,
+          snapshotRef.current.completionLogs,
+          today,
+          occurrenceDate,
+        );
+        const effectiveOcc =
+          occurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
+
+        if (targetStatus.groupType === 'done') {
+          if (!doneLog) {
+            await toggleItemComplete(item, effectiveOcc);
+          }
+          if (targetStatusId === STATUS_IDS.CANCELLED && item.statusId !== targetStatusId) {
+            await updateItem(item.id, { statusId: targetStatusId });
+          } else if (
+            targetStatusId === STATUS_IDS.DONE &&
+            item.statusId === STATUS_IDS.CANCELLED
+          ) {
+            await updateItem(item.id, { statusId: STATUS_IDS.TODO });
+          }
+          return;
+        }
+
+        if (doneLog) {
+          await toggleItemComplete(item, doneLog.occurrenceDate);
+        }
+        if (item.statusId !== targetStatusId) {
+          const prevStatusId = item.statusId;
+          await updateItem(item.id, { statusId: targetStatusId });
+          showToast(`已将「${item.title || '事项'}」切换为「${targetStatus.name}」`, {
+            undoLabel: '撤销',
+            onUndo: () => updateItem(item.id, { statusId: prevStatusId }),
+          });
+        }
+        return;
+      }
+
+      if (item.statusId === targetStatusId) return;
+      const prevStatusId = item.statusId;
+      const prevCompletedAt = item.completedAt;
+      await updateItem(item.id, { statusId: targetStatusId });
+      const prefix = targetStatus.groupType === 'done' ? '✓ ' : '';
+      showToast(`${prefix}已将「${item.title || '事项'}」设为「${targetStatus.name}」`, {
+        undoLabel: '撤销',
+        onUndo: () =>
+          updateItem(item.id, { statusId: prevStatusId, completedAt: prevCompletedAt }),
+      });
+    },
+    [showToast, today, toggleItemComplete, updateItem],
+  );
+
   const moveRecurringOccurrence = useCallback(
     async (id: string, fromDate: string, toDate: string) => {
       if (fromDate === toDate) return;
@@ -1674,7 +1735,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return {
         bg: isDarkTheme ? area.cardBgDark : area.cardBgLight,
-        border: `${area.color}38`,
+        border: `${area.color}66`,
         accent: area.color,
       };
     },
@@ -1737,6 +1798,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     restoreItem,
     permanentlyDeleteItem,
     toggleItemComplete,
+    changeItemStatus,
     moveRecurringOccurrence,
     skipRecurringOccurrence,
     postponeItemToTomorrow,

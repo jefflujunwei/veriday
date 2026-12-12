@@ -19,6 +19,7 @@ export const DelegatedBoardView: React.FC = () => {
     activeAreas,
     completionLogs,
     getEffectiveArea,
+    getAreaCardSurface,
     openNewItemDrawer,
     updateItem,
     showToast,
@@ -237,9 +238,9 @@ export const DelegatedBoardView: React.FC = () => {
                   active
                     ? { backgroundColor: area.color, color: '#fff' }
                     : {
-                        backgroundColor: area.cardBgLight,
+                        backgroundColor: getAreaCardSurface(area).bg,
                         color: area.color,
-                        border: `1px solid ${area.color}38`,
+                        border: `1px solid ${area.color}55`,
                       }
                 }
               >

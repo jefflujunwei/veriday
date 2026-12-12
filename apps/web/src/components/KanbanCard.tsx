@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Calendar,
-  Check,
   CheckSquare,
   Flag,
   FolderKanban,
@@ -11,7 +10,6 @@ import {
   UserRoundCheck,
 } from 'lucide-react';
 import {
-  STATUS_IDS,
   diffDays,
   formatChineseDate,
   formatRecurrenceSummary,
@@ -19,6 +17,7 @@ import {
   isItemDone,
   type Item,
 } from '@daybook/core';
+import { StatusPicker } from './StatusPicker';
 import { useDayBook } from '../store/DayBookContext';
 
 interface KanbanCardProps {
@@ -49,7 +48,6 @@ function summarizeMarkdown(md: string): string {
 
 export const KanbanCard: React.FC<KanbanCardProps> = ({
   item,
-  showStatusPill = false,
   showAssigneePill = true,
   onDragStartItem,
   onDragEndItem,
@@ -66,16 +64,12 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
     setContextMenu,
     getEffectiveArea,
     getAreaCardSurface,
-    toggleItemComplete,
   } = useDayBook();
 
   const statusMap = new Map(activeStatuses.map((s) => [s.id, s]));
   const doneLog = getCurrentCycleCompletionLog(item, completionLogs, today);
   const effectiveOcc = doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
   const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
-  const rawStatus = statusMap.get(item.statusId);
-  const status =
-    item.recurrence && done ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus) : rawStatus;
   const area = getEffectiveArea(item);
   const surface = getAreaCardSurface(area);
   const project = item.projectId
@@ -104,15 +98,11 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
 
   return (
     <div
+      data-item-card={`${item.id}::${item.recurrence ? effectiveOcc : ''}`}
       draggable
       onDragStart={(e) => onDragStartItem(item, e)}
       onDragEnd={() => onDragEndItem?.()}
-      onClick={() => {
-        if (window.innerWidth < 768) {
-          openItemDrawer(item.id, item.recurrence ? effectiveOcc : null);
-        }
-      }}
-      onDoubleClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
+      onClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -125,13 +115,17 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
       }}
       style={{
         backgroundColor: surface.bg,
-        borderColor: isSelected ? surface.accent : surface.border,
+        borderTopColor: isSelected ? surface.accent : surface.border,
+        borderRightColor: isSelected ? surface.accent : surface.border,
+        borderBottomColor: isSelected ? surface.accent : surface.border,
+        borderLeftColor: area ? surface.accent : isSelected ? surface.accent : surface.border,
+        borderLeftWidth: area ? 3 : 1,
       }}
-      className={`group relative cursor-grab active:cursor-grabbing rounded-2xl border p-3.5 space-y-2.5 transition-all shadow-[0_1px_4px_rgba(64,48,32,0.05)] hover:shadow-[0_6px_18px_rgba(64,48,32,0.1)] ${
+      className={`group relative cursor-pointer active:cursor-grabbing rounded-2xl border p-3.5 space-y-2.5 transition-all shadow-[0_1px_4px_rgba(64,48,32,0.05)] hover:shadow-[0_6px_18px_rgba(64,48,32,0.1)] ${
         isSelected ? 'ring-2' : ''
       } ${done ? 'opacity-65' : ''}`}
     >
-      {/* Top row: Drag handle + Area & Priority + Quick Complete */}
+      {/* Top row: Drag handle + Area & Priority + Direct Status Picker */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] opacity-45 group-hover:opacity-90" />
@@ -154,21 +148,11 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          title={done ? '取消完成' : '标记完成'}
-          onClick={(e) => {
-            e.stopPropagation();
-            void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined);
-          }}
-          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
-            done
-              ? 'border-[var(--sage)] bg-[var(--sage)] text-white'
-              : 'border-[var(--border-strong)] bg-[var(--bg-card)]/90 hover:border-[var(--sage)]'
-          }`}
-        >
-          {done && <Check className="h-3 w-3 stroke-[3]" />}
-        </button>
+        <StatusPicker
+          item={item}
+          occurrenceDate={item.recurrence ? effectiveOcc : undefined}
+          size="sm"
+        />
       </div>
 
       {/* Title */}
@@ -209,16 +193,6 @@ export const KanbanCard: React.FC<KanbanCardProps> = ({
 
       {/* Footer metadata pills */}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
-        {showStatusPill && status && (
-          <span
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
-            style={{ backgroundColor: `${status.color}20`, color: status.color }}
-          >
-            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: status.color }} />
-            {status.name}
-          </span>
-        )}
-
         {showAssigneePill && item.assignee && (
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)]">
             <UserRoundCheck className="h-3 w-3" />

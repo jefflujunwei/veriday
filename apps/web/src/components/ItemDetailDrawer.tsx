@@ -33,6 +33,7 @@ import {
 import { useDayBook } from '../store/DayBookContext';
 import { MarkdownEditor } from './MarkdownEditor';
 import { RecurrenceEditor } from './RecurrenceEditor';
+import { StatusPicker } from './StatusPicker';
 
 const PRIORITIES: Array<{ value: Priority; label: string; color: string }> = [
   { value: 'none', label: '无', color: '#8C8275' },
@@ -68,7 +69,7 @@ export const ItemDetailDrawer: React.FC = () => {
     archiveItem,
     unarchiveItem,
     deleteItem,
-    toggleItemComplete,
+    changeItemStatus,
     moveRecurringOccurrence,
     skipRecurringOccurrence,
     addSubtask,
@@ -116,6 +117,9 @@ export const ItemDetailDrawer: React.FC = () => {
       if (!target) return;
       if (drawerRef.current?.contains(target)) return;
       if (target.closest?.('[data-drawer-keep-open="true"]')) return;
+      const cardEl = target.closest?.('[data-item-card]') as HTMLElement | null;
+      const currentCardKey = `${item.id}::${selectedOccurrenceDate ?? ''}`;
+      if (cardEl && cardEl.dataset.itemCard !== currentCardKey) return;
       void closeItemDrawer();
     };
     window.addEventListener('keydown', onKey);
@@ -124,7 +128,7 @@ export const ItemDetailDrawer: React.FC = () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onMouseDown);
     };
-  }, [item, lightboxUrl, closeItemDrawer]);
+  }, [item, selectedOccurrenceDate, lightboxUrl, closeItemDrawer]);
 
   const itemAttachments = item
     ? attachments.filter((a) => !a.deletedAt && a.itemId === item.id)
@@ -252,20 +256,11 @@ export const ItemDetailDrawer: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined)
-              }
-              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
-                done
-                  ? 'bg-[var(--sage)] text-white'
-                  : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:bg-[var(--sage-soft)] hover:text-[var(--sage)]'
-              }`}
-            >
-              <Check className="h-3.5 w-3.5" />
-              {done ? '已完成' : '标记完成'}
-            </button>
+            <StatusPicker
+              item={item}
+              occurrenceDate={item.recurrence ? effectiveOcc : undefined}
+              size="md"
+            />
             <button
               type="button"
               onClick={() => {
@@ -362,18 +357,13 @@ export const ItemDetailDrawer: React.FC = () => {
                     <button
                       key={st.id}
                       type="button"
-                      onClick={() => {
-                        if (item.recurrence) {
-                          if (st.groupType === 'done') {
-                            if (!done) void toggleItemComplete(item, effectiveOcc);
-                          } else {
-                            if (done) void toggleItemComplete(item, effectiveOcc);
-                            if (item.statusId !== st.id) void updateItem(item.id, { statusId: st.id });
-                          }
-                        } else {
-                          void updateItem(item.id, { statusId: st.id });
-                        }
-                      }}
+                      onClick={() =>
+                        void changeItemStatus(
+                          item,
+                          st.id,
+                          item.recurrence ? effectiveOcc : undefined,
+                        )
+                      }
                       className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition"
                       style={
                         selected

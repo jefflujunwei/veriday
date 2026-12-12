@@ -17,6 +17,7 @@ export const StatusBoardView: React.FC = () => {
     activeAreas,
     completionLogs,
     getEffectiveArea,
+    getAreaCardSurface,
     openNewItemDrawer,
     updateItem,
     toggleItemComplete,
@@ -130,7 +131,7 @@ export const StatusBoardView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-[var(--ink-primary)]">状态看板</h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            按状态分列 · 鼠标直接拖拽卡片跨列流转 · 双击编辑 · 右键快捷操作
+            按状态分列 · 鼠标直接拖拽卡片跨列流转 · 单击编辑 · 点击状态标签秒切状态
           </p>
         </div>
 
@@ -195,9 +196,9 @@ export const StatusBoardView: React.FC = () => {
                   active
                     ? { backgroundColor: area.color, color: '#fff' }
                     : {
-                        backgroundColor: area.cardBgLight,
+                        backgroundColor: getAreaCardSurface(area).bg,
                         color: area.color,
-                        border: `1px solid ${area.color}38`,
+                        border: `1px solid ${area.color}55`,
                       }
                 }
               >

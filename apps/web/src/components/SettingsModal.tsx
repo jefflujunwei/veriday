@@ -22,6 +22,7 @@ import {
   type WebhookChannel,
   type WebhookSettings,
 } from '@daybook/core';
+import { AreaColorPalette } from './AreaColorPalette';
 import { useDayBook } from '../store/DayBookContext';
 import {
   fetchServerWebhookSettings,
@@ -48,6 +49,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     deleteStatus,
     upsertArea,
     deleteArea,
+    getAreaCardSurface,
+    showToast,
     exportBackupJson,
     importBackupJson,
   } = useDayBook();
@@ -61,7 +64,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const [webhook, setWebhook] = useState<WebhookSettings>(DEFAULT_WEBHOOK_SETTINGS);
   const [webhookStatus, setWebhookStatus] = useState<string>('');
   const [newAreaName, setNewAreaName] = useState('');
-  const [newAreaPresetIdx, setNewAreaPresetIdx] = useState(0);
+  const [newAreaPalette, setNewAreaPalette] = useState(() => ({
+    color: AREA_COLOR_PRESETS[0].color,
+    cardBgLight: AREA_COLOR_PRESETS[0].cardBgLight,
+    cardBgDark: AREA_COLOR_PRESETS[0].cardBgDark,
+  }));
+  const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
+  const [editingAreaName, setEditingAreaName] = useState('');
   const [newStatusName, setNewStatusName] = useState('');
   const [newStatusGroup, setNewStatusGroup] = useState<StatusGroup>('active');
   const [newStatusColor, setNewStatusColor] = useState<string>('#0E8B67');
@@ -422,72 +431,194 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
             <div className="space-y-6">
               {/* Areas */}
               <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
-                  领域 Areas（单选归属，决定日历卡片底色）
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {activeAreas.map((area) => (
-                    <span
-                      key={area.id}
-                      className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
-                      style={{
-                        backgroundColor: area.cardBgLight,
-                        borderColor: `${area.color}40`,
-                        color: area.color,
-                      }}
-                    >
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: area.color }} />
-                      {area.name}
-                      <button
-                        type="button"
-                        onClick={() => void deleteArea(area)}
-                        className="opacity-60 hover:opacity-100"
-                        title="删除领域"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    领域 Areas（单选归属，决定卡片底色）
+                  </h3>
+                  <span className="text-[11px] text-[var(--ink-muted)]">
+                    点击任意已有领域即可调整颜色或改名
+                  </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newAreaName}
-                    onChange={(e) => setNewAreaName(e.target.value)}
-                    placeholder="新领域名（如：副业、旅行）"
-                    className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-xs"
-                  />
-                  <div className="flex items-center gap-1">
-                    {AREA_COLOR_PRESETS.map((p, idx) => (
-                      <button
-                        key={p.name}
-                        type="button"
-                        title={p.name}
-                        onClick={() => setNewAreaPresetIdx(idx)}
-                        className={`h-5 w-5 rounded-full border-2 transition ${
-                          newAreaPresetIdx === idx ? 'ring-2 ring-offset-1 ring-[var(--ink-primary)]' : ''
+                <div className="flex flex-wrap gap-2">
+                  {activeAreas.map((area) => {
+                    const isEditing = editingAreaId === area.id;
+                    const surface = getAreaCardSurface(area);
+                    return (
+                      <div
+                        key={area.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingAreaId(null);
+                          } else {
+                            setEditingAreaId(area.id);
+                            setEditingAreaName(area.name);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (isEditing) {
+                              setEditingAreaId(null);
+                            } else {
+                              setEditingAreaId(area.id);
+                              setEditingAreaName(area.name);
+                            }
+                          }
+                        }}
+                        title="点击选中并修改此领域颜色"
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          isEditing
+                            ? 'ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-card)] shadow-xs'
+                            : 'hover:brightness-95'
                         }`}
-                        style={{ backgroundColor: p.cardBgLight, borderColor: p.color }}
-                      />
-                    ))}
+                        style={{
+                          backgroundColor: surface.bg,
+                          borderTopColor: isEditing ? area.color : surface.border,
+                          borderRightColor: isEditing ? area.color : surface.border,
+                          borderBottomColor: isEditing ? area.color : surface.border,
+                          borderLeftColor: area.color,
+                          borderLeftWidth: 3,
+                          color: area.color,
+                        }}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: area.color }}
+                        />
+                        <span>{area.name}</span>
+                        <Palette className="h-3 w-3 opacity-65" />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (editingAreaId === area.id) setEditingAreaId(null);
+                            void deleteArea(area);
+                          }}
+                          className="ml-0.5 rounded-full p-0.5 opacity-60 hover:bg-black/10 hover:opacity-100"
+                          title="删除领域"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Selected existing Area color & name editor */}
+                {(() => {
+                  const editingArea = activeAreas.find((a) => a.id === editingAreaId) ?? null;
+                  if (!editingArea) return null;
+                  const previewSurface = getAreaCardSurface(editingArea);
+                  return (
+                    <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-paper)] p-3.5 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[var(--ink-primary)]">
+                            编辑已有领域：
+                          </span>
+                          <input
+                            type="text"
+                            value={editingAreaName}
+                            onChange={(e) => setEditingAreaName(e.target.value)}
+                            onBlur={() => {
+                              const trimmed = editingAreaName.trim();
+                              if (trimmed && trimmed !== editingArea.name) {
+                                void upsertArea({ id: editingArea.id, name: trimmed });
+                                showToast(`已重命名领域为「${trimmed}」`);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                const trimmed = editingAreaName.trim();
+                                if (trimmed && trimmed !== editingArea.name) {
+                                  void upsertArea({ id: editingArea.id, name: trimmed });
+                                  showToast(`已重命名领域为「${trimmed}」`);
+                                }
+                              }
+                            }}
+                            className="w-36 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                          />
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                            style={{
+                              backgroundColor: previewSurface.bg,
+                              borderTopColor: previewSurface.border,
+                              borderRightColor: previewSurface.border,
+                              borderBottomColor: previewSurface.border,
+                              borderLeftColor: previewSurface.accent,
+                              borderLeftWidth: 3,
+                              color: previewSurface.accent,
+                            }}
+                          >
+                            卡片效果预览
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingAreaId(null)}
+                          className="rounded-lg px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                        >
+                          完成
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] text-[var(--ink-muted)]">
+                          点选高对比度配色或右侧吸管自定义，立即生效：
+                        </span>
+                        <AreaColorPalette
+                          selectedColor={editingArea.color}
+                          onSelect={(palette) => {
+                            void upsertArea({
+                              id: editingArea.id,
+                              name: editingAreaName.trim() || editingArea.name,
+                              color: palette.color,
+                              cardBgLight: palette.cardBgLight,
+                              cardBgDark: palette.cardBgDark,
+                            });
+                            showToast(`已更新「${editingAreaName.trim() || editingArea.name}」的配色`);
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Create New Area */}
+                <div className="rounded-2xl border border-dashed border-[var(--border-warm)] bg-[var(--bg-paper)]/60 p-3 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={newAreaName}
+                      onChange={(e) => setNewAreaName(e.target.value)}
+                      placeholder="新建领域名（如：副业、旅行）"
+                      className="flex-1 min-w-[160px] rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-3 py-1.5 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newAreaName.trim()) return;
+                        void upsertArea({
+                          name: newAreaName.trim(),
+                          color: newAreaPalette.color,
+                          cardBgLight: newAreaPalette.cardBgLight,
+                          cardBgDark: newAreaPalette.cardBgDark,
+                        });
+                        showToast(`已新建领域「${newAreaName.trim()}」`);
+                        setNewAreaName('');
+                      }}
+                      className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] transition"
+                    >
+                      添加领域
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!newAreaName.trim()) return;
-                      const preset = AREA_COLOR_PRESETS[newAreaPresetIdx] ?? AREA_COLOR_PRESETS[0];
-                      void upsertArea({
-                        name: newAreaName,
-                        color: preset.color,
-                        cardBgLight: preset.cardBgLight,
-                        cardBgDark: preset.cardBgDark,
-                      });
-                      setNewAreaName('');
-                    }}
-                    className="rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white"
-                  >
-                    添加领域
-                  </button>
+                  <AreaColorPalette
+                    selectedColor={newAreaPalette.color}
+                    onSelect={setNewAreaPalette}
+                    compact
+                  />
                 </div>
               </section>
 

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   Flag,
@@ -13,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  STATUS_IDS,
   addDays,
   expandOccurrencesInRange,
   formatChineseDate,
@@ -25,6 +23,7 @@ import {
   type Item,
   type Project,
 } from '@daybook/core';
+import { StatusPicker } from '../components/StatusPicker';
 import { useDayBook } from '../store/DayBookContext';
 
 const HEADERS_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -58,7 +57,6 @@ export const CalendarView: React.FC = () => {
     showToast,
     getEffectiveArea,
     getAreaCardSurface,
-    toggleItemComplete,
     moveRecurringOccurrence,
     updateItem,
   } = useDayBook();
@@ -349,9 +347,9 @@ export const CalendarView: React.FC = () => {
                     active
                       ? { backgroundColor: area.color, color: '#fff' }
                       : {
-                          backgroundColor: area.cardBgLight,
+                          backgroundColor: getAreaCardSurface(area).bg,
                           color: area.color,
-                          border: `1px solid ${area.color}38`,
+                          border: `1px solid ${area.color}55`,
                         }
                   }
                 >
@@ -452,22 +450,26 @@ export const CalendarView: React.FC = () => {
                 undatedItems.map((it) => {
                   const area = getEffectiveArea(it);
                   const surface = getAreaCardSurface(area);
-                  const st = statusMap.get(it.statusId);
                   return (
                     <div
                       key={it.id}
+                      data-item-card={`${it.id}::`}
                       draggable
                       onDragStart={(e) => e.dataTransfer.setData('text/daybook-item-id', it.id)}
-                      onDoubleClick={() => openItemDrawer(it.id, null, true)}
-                      onClick={() => {
-                        if (window.innerWidth < 768) openItemDrawer(it.id);
-                      }}
+                      onClick={() => openItemDrawer(it.id, null)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setContextMenu({ item: it, x: e.clientX, y: e.clientY });
                       }}
-                      style={{ backgroundColor: surface.bg, borderColor: surface.border }}
-                      className="cursor-grab rounded-xl border p-2.5 shadow-2xs transition hover:shadow-xs"
+                      style={{
+                        backgroundColor: surface.bg,
+                        borderTopColor: surface.border,
+                        borderRightColor: surface.border,
+                        borderBottomColor: surface.border,
+                        borderLeftColor: area ? surface.accent : surface.border,
+                        borderLeftWidth: area ? 3 : 1,
+                      }}
+                      className="cursor-pointer rounded-xl border p-2.5 shadow-2xs transition hover:shadow-xs"
                     >
                       <p
                         title={it.title || '未命名事项'}
@@ -476,20 +478,7 @@ export const CalendarView: React.FC = () => {
                         {it.title || '未命名事项'}
                       </p>
                       <div className="mt-1.5 flex items-center justify-between gap-1">
-                        {st ? (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                            style={{ backgroundColor: `${st.color}20`, color: st.color }}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: st.color }}
-                            />
-                            {st.name}
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                        <StatusPicker item={it} size="xs" />
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -684,11 +673,6 @@ export const CalendarView: React.FC = () => {
                   <div className="space-y-1.5">
                     {entries.map((entry) => {
                       const { item, isRecurringInstance, done } = entry;
-                      const rawStatus = statusMap.get(item.statusId);
-                      const status =
-                        isRecurringInstance && done
-                          ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus)
-                          : rawStatus;
                       const area = getEffectiveArea(item);
                       const surface = getAreaCardSurface(area);
                       const project = item.projectId ? projectMap.get(item.projectId) : null;
@@ -699,6 +683,7 @@ export const CalendarView: React.FC = () => {
                       return (
                         <div
                           key={cardKey}
+                          data-item-card={`${item.id}::${isRecurringInstance ? d : ''}`}
                           draggable
                           onDragStart={(e) => {
                             e.stopPropagation();
@@ -710,14 +695,10 @@ export const CalendarView: React.FC = () => {
                           onClick={(e) => {
                             e.stopPropagation();
                             setFocusedCardKey(cardKey);
-                            if (window.innerWidth < 768) {
-                              openItemDrawer(item.id, isRecurringInstance ? d : null);
-                            }
+                            openItemDrawer(item.id, isRecurringInstance ? d : null);
                           }}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
-                            setFocusedCardKey(cardKey);
-                            openItemDrawer(item.id, isRecurringInstance ? d : null, true);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -732,62 +713,39 @@ export const CalendarView: React.FC = () => {
                           }}
                           style={{
                             backgroundColor: surface.bg,
-                            borderColor: isSelected ? surface.accent : surface.border,
+                            borderTopColor: isSelected ? surface.accent : surface.border,
+                            borderRightColor: isSelected ? surface.accent : surface.border,
+                            borderBottomColor: isSelected ? surface.accent : surface.border,
+                            borderLeftColor: area
+                              ? surface.accent
+                              : isSelected
+                                ? surface.accent
+                                : surface.border,
+                            borderLeftWidth: area ? 3 : 1,
                           }}
                           className={`group/card relative min-w-0 overflow-hidden cursor-pointer rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
                             isSelected ? 'ring-2 ring-offset-0' : ''
-                          } ${done ? 'opacity-55' : ''}`}
+                          } ${done ? 'opacity-60' : ''}`}
                         >
-                          <div className="flex items-center justify-between gap-1.5 min-w-0">
-                            <div
-                              title={item.title || '未命名事项...'}
-                              className={`min-w-0 flex-1 truncate text-[12.5px] font-semibold leading-snug ${
-                                done
-                                  ? 'line-through text-[var(--ink-muted)]'
-                                  : item.title
-                                    ? 'text-[var(--ink-primary)]'
-                                    : 'italic text-[var(--ink-muted)]'
-                              }`}
-                            >
-                              {item.title || '未命名事项...'}
-                            </div>
-
-                            <button
-                              type="button"
-                              title={done ? '取消完成' : '一键完成'}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void toggleItemComplete(
-                                  item,
-                                  isRecurringInstance ? d : undefined,
-                                );
-                              }}
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
-                                done
-                                  ? 'border-[var(--sage)] bg-[var(--sage)] text-white opacity-100'
-                                  : 'border-[var(--border-strong)] bg-[var(--bg-card)]/90 opacity-0 group-hover/card:opacity-100 hover:border-[var(--sage)]'
-                              }`}
-                            >
-                              {done && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                            </button>
+                          <div
+                            title={item.title || '未命名事项...'}
+                            className={`min-w-0 truncate text-[12.5px] font-semibold leading-snug ${
+                              done
+                                ? 'line-through text-[var(--ink-muted)]'
+                                : item.title
+                                  ? 'text-[var(--ink-primary)]'
+                                  : 'italic text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {item.title || '未命名事项...'}
                           </div>
 
                           <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                            {status && (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium leading-none"
-                                style={{
-                                  backgroundColor: `${status.color}20`,
-                                  color: status.color,
-                                }}
-                              >
-                                <span
-                                  className="h-1.5 w-1.5 rounded-full"
-                                  style={{ backgroundColor: status.color }}
-                                />
-                                {status.name}
-                              </span>
-                            )}
+                            <StatusPicker
+                              item={item}
+                              occurrenceDate={isRecurringInstance ? d : undefined}
+                              size="xs"
+                            />
 
                             {item.assignee && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-card)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">

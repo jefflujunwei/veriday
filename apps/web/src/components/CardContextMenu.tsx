@@ -34,7 +34,9 @@ export const CardContextMenu: React.FC = () => {
     completionLogs,
     openItemDrawer,
     updateItem,
+    getAreaCardSurface,
     toggleItemComplete,
+    changeItemStatus,
     skipRecurringOccurrence,
     postponeItemToTomorrow,
     archiveItem,
@@ -137,16 +139,7 @@ export const CardContextMenu: React.FC = () => {
                 key={st.id}
                 type="button"
                 onClick={() => {
-                  if (item.recurrence) {
-                    if (st.groupType === 'done') {
-                      if (!done) void toggleItemComplete(item, effectiveOcc);
-                    } else {
-                      if (done) void toggleItemComplete(item, effectiveOcc);
-                      if (item.statusId !== st.id) void updateItem(item.id, { statusId: st.id });
-                    }
-                  } else {
-                    void updateItem(item.id, { statusId: st.id });
-                  }
+                  void changeItemStatus(item, st.id, item.recurrence ? effectiveOcc : undefined);
                   close();
                 }}
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium transition"
@@ -199,7 +192,7 @@ export const CardContextMenu: React.FC = () => {
                 style={
                   active
                     ? { backgroundColor: area.color, color: '#fff' }
-                    : { backgroundColor: area.cardBgLight, color: area.color, border: `1px solid ${area.color}40` }
+                    : { backgroundColor: getAreaCardSurface(area).bg, color: area.color, border: `1px solid ${area.color}55` }
                 }
               >
                 {area.name}

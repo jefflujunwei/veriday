@@ -4,6 +4,7 @@ import {
   Calendar,
   FolderKanban,
   Layers,
+  Palette,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   isItemDone,
   type ProjectStatus,
 } from '@daybook/core';
+import { AreaColorPalette } from '../components/AreaColorPalette';
 import { ItemRow } from '../components/ItemRow';
 import { useDayBook } from '../store/DayBookContext';
 
@@ -53,7 +55,12 @@ export const AreasProjectsView: React.FC = () => {
 
   const [addingArea, setAddingArea] = useState(false);
   const [newAreaName, setNewAreaName] = useState('');
-  const [newAreaPresetIdx, setNewAreaPresetIdx] = useState(0);
+  const [newAreaPalette, setNewAreaPalette] = useState(() => ({
+    color: AREA_COLOR_PRESETS[0].color,
+    cardBgLight: AREA_COLOR_PRESETS[0].cardBgLight,
+    cardBgDark: AREA_COLOR_PRESETS[0].cardBgDark,
+  }));
+  const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
 
   const statusMap = useMemo(() => new Map(activeStatuses.map((s) => [s.id, s])), [activeStatuses]);
 
@@ -115,12 +122,11 @@ export const AreasProjectsView: React.FC = () => {
   const handleCreateArea = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAreaName.trim()) return;
-    const preset = AREA_COLOR_PRESETS[newAreaPresetIdx] ?? AREA_COLOR_PRESETS[0];
     await upsertArea({
       name: newAreaName.trim(),
-      color: preset.color,
-      cardBgLight: preset.cardBgLight,
-      cardBgDark: preset.cardBgDark,
+      color: newAreaPalette.color,
+      cardBgLight: newAreaPalette.cardBgLight,
+      cardBgDark: newAreaPalette.cardBgDark,
     });
     setNewAreaName('');
     setAddingArea(false);
@@ -162,36 +168,25 @@ export const AreasProjectsView: React.FC = () => {
       {addingArea && (
         <form
           onSubmit={handleCreateArea}
-          className="journal-card rounded-2xl p-4 flex flex-wrap items-center gap-3 text-xs"
+          className="journal-card rounded-2xl p-4 space-y-3 text-xs"
         >
-          <input
-            type="text"
-            value={newAreaName}
-            onChange={(e) => setNewAreaName(e.target.value)}
-            placeholder="新领域名称（如：副业、旅行）"
-            className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-sm"
-            autoFocus
-          />
-          <div className="flex items-center gap-1.5">
-            {AREA_COLOR_PRESETS.map((p, idx) => (
-              <button
-                key={p.name}
-                type="button"
-                title={p.name}
-                onClick={() => setNewAreaPresetIdx(idx)}
-                className={`h-6 w-6 rounded-full border-2 transition ${
-                  newAreaPresetIdx === idx ? 'scale-110 ring-2 ring-[var(--ink-primary)]' : ''
-                }`}
-                style={{ backgroundColor: p.cardBgLight, borderColor: p.color }}
-              />
-            ))}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="text"
+              value={newAreaName}
+              onChange={(e) => setNewAreaName(e.target.value)}
+              placeholder="新领域名称（如：副业、旅行）"
+              className="flex-1 min-w-[180px] rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5 text-sm"
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white"
+            >
+              保存领域
+            </button>
           </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white"
-          >
-            保存领域
-          </button>
+          <AreaColorPalette selectedColor={newAreaPalette.color} onSelect={setNewAreaPalette} />
         </form>
       )}
 
@@ -267,40 +262,95 @@ export const AreasProjectsView: React.FC = () => {
               (it) => getEffectiveArea(it)?.id === area.id && !isItemDone(it, statusMap),
             ).length;
 
-            return (
-              <button
-                key={area.id}
-                type="button"
-                onClick={() => {
-                  setSelectedAreaId(selected ? null : area.id);
-                  setSelectedProjectId(null);
-                }}
-                style={{
-                  backgroundColor: surface.bg,
-                  borderColor: selected ? area.color : surface.border,
-                }}
-                className={`rounded-2xl border p-3.5 text-left transition hover:shadow-sm ${
-                  selected ? 'ring-2' : ''
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: area.color }}
+                return (
+                  <div
+                    key={area.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setSelectedAreaId(selected ? null : area.id);
+                      setSelectedProjectId(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedAreaId(selected ? null : area.id);
+                        setSelectedProjectId(null);
+                      }
+                    }}
+                    style={{
+                      backgroundColor: surface.bg,
+                      borderTopColor: selected ? area.color : surface.border,
+                      borderRightColor: selected ? area.color : surface.border,
+                      borderBottomColor: selected ? area.color : surface.border,
+                      borderLeftColor: area.color,
+                      borderLeftWidth: 3,
+                    }}
+                    className={`cursor-pointer rounded-2xl border p-3.5 text-left transition hover:shadow-sm ${
+                      selected ? 'ring-2' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: area.color }}
+                        />
+                        <span className="truncate text-sm font-bold" style={{ color: area.color }}>
+                          {area.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        title="调整领域颜色"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingAreaId(editingAreaId === area.id ? null : area.id);
+                        }}
+                        className="rounded-lg p-1 text-[var(--ink-secondary)] opacity-65 hover:bg-[var(--bg-card)]/80 hover:opacity-100"
+                      >
+                        <Palette className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                      <span>{projCnt} 项目</span>
+                      <span>·</span>
+                      <span>{openTaskCnt} 待办</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {(() => {
+              const editingArea = activeAreas.find((a) => a.id === editingAreaId) ?? null;
+              if (!editingArea) return null;
+              return (
+                <div className="journal-card rounded-2xl p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--ink-primary)]">
+                      调整「{editingArea.name}」颜色
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingAreaId(null)}
+                      className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                    >
+                      完成
+                    </button>
+                  </div>
+                  <AreaColorPalette
+                    selectedColor={editingArea.color}
+                    onSelect={(palette) =>
+                      void upsertArea({
+                        id: editingArea.id,
+                        name: editingArea.name,
+                        ...palette,
+                      })
+                    }
                   />
-                  <span className="text-sm font-bold" style={{ color: area.color }}>
-                    {area.name}
-                  </span>
                 </div>
-                <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                  <span>{projCnt} 项目</span>
-                  <span>·</span>
-                  <span>{openTaskCnt} 待办</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+              );
+            })()}
       </section>
 
       {/* Tier 2: Projects Grid with PARA Active / Archive tabs */}

@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Calendar,
   CalendarArrowUp,
-  Check,
   CheckSquare,
   FolderKanban,
   Paperclip,
@@ -10,7 +9,6 @@ import {
   UserRoundCheck,
 } from 'lucide-react';
 import {
-  STATUS_IDS,
   diffDays,
   formatChineseDate,
   formatRecurrenceSummary,
@@ -18,6 +16,7 @@ import {
   isItemDone,
   type Item,
 } from '@daybook/core';
+import { StatusPicker } from './StatusPicker';
 import { useDayBook } from '../store/DayBookContext';
 
 interface ItemRowProps {
@@ -51,7 +50,6 @@ export const ItemRow: React.FC<ItemRowProps> = ({
     setContextMenu,
     getEffectiveArea,
     getAreaCardSurface,
-    toggleItemComplete,
     postponeItemToTomorrow,
   } = useDayBook();
 
@@ -65,9 +63,6 @@ export const ItemRow: React.FC<ItemRowProps> = ({
   const effectiveOcc =
     occurrenceDate ?? doneLog?.occurrenceDate ?? item.nextOccurrenceDate ?? today;
   const done = item.recurrence ? Boolean(doneLog) : isItemDone(item, statusMap);
-  const rawStatus = statusMap.get(item.statusId);
-  const status =
-    item.recurrence && done ? (statusMap.get(STATUS_IDS.DONE) ?? rawStatus) : rawStatus;
 
   const itemSubtasks = subtasks.filter((s) => !s.deletedAt && s.itemId === item.id);
   const doneSubtasks = itemSubtasks.filter((s) => s.isDone).length;
@@ -86,8 +81,8 @@ export const ItemRow: React.FC<ItemRowProps> = ({
 
   return (
     <div
+      data-item-card={`${item.id}::${item.recurrence ? effectiveOcc : ''}`}
       onClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
-      onDoubleClick={() => openItemDrawer(item.id, item.recurrence ? effectiveOcc : null)}
       onContextMenu={(e) => {
         e.preventDefault();
         setContextMenu({
@@ -99,9 +94,13 @@ export const ItemRow: React.FC<ItemRowProps> = ({
       }}
       style={{
         backgroundColor: done ? undefined : surface.bg,
-        borderColor: isSelected ? surface.accent : done ? undefined : surface.border,
+        borderTopColor: isSelected ? surface.accent : done ? undefined : surface.border,
+        borderRightColor: isSelected ? surface.accent : done ? undefined : surface.border,
+        borderBottomColor: isSelected ? surface.accent : done ? undefined : surface.border,
+        borderLeftColor: !done && area ? surface.accent : isSelected ? surface.accent : done ? undefined : surface.border,
+        borderLeftWidth: !done && area ? 3 : undefined,
       }}
-      className={`group relative flex items-start gap-3 rounded-2xl border transition-all cursor-pointer ${
+      className={`group relative flex items-start gap-2.5 rounded-2xl border transition-all cursor-pointer ${
         compact ? 'px-3 py-2.5' : 'px-4 py-3.5'
       } ${
         done
@@ -109,22 +108,13 @@ export const ItemRow: React.FC<ItemRowProps> = ({
           : 'shadow-[0_1px_4px_rgba(64,48,32,0.04)] hover:shadow-[0_3px_12px_rgba(64,48,32,0.08)]'
       } ${isSelected ? 'ring-2' : ''}`}
     >
-      {/* Tactile checkbox */}
-      <button
-        type="button"
-        aria-label={done ? '标记为未完成' : '标记为完成'}
-        onClick={(e) => {
-          e.stopPropagation();
-          void toggleItemComplete(item, item.recurrence ? effectiveOcc : undefined);
-        }}
-        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-all ${
-          done
-            ? 'border-[var(--sage)] bg-[var(--sage)] text-white scale-95'
-            : 'border-[var(--border-strong)] bg-[var(--bg-card)]/85 hover:border-[var(--accent)]'
-        }`}
-      >
-        {done && <Check className="h-3 w-3 stroke-[3]" />}
-      </button>
+      {/* Direct Status Picker */}
+      <StatusPicker
+        item={item}
+        occurrenceDate={item.recurrence ? effectiveOcc : undefined}
+        size="sm"
+        className="mt-0.5"
+      />
 
       {/* Main content */}
       <div className="min-w-0 flex-1">
@@ -155,20 +145,6 @@ export const ItemRow: React.FC<ItemRowProps> = ({
         </div>
 
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-          {/* Status badge */}
-          {status && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
-              style={{
-                backgroundColor: `${status.color}1E`,
-                color: status.color,
-              }}
-            >
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: status.color }} />
-              {status.name}
-            </span>
-          )}
-
           {/* Single Area pill */}
           {area && (
             <span

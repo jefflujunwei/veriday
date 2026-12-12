@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, Check, Moon, Plus, Repeat } from 'lucide-react';
+import { CalendarClock, Moon, Plus, Repeat } from 'lucide-react';
 import {
   formatChineseDate,
   formatRecurrenceSummary,
@@ -7,6 +7,7 @@ import {
   getCurrentCycleCompletionLog,
   type RecurrenceRule,
 } from '@daybook/core';
+import { StatusPicker } from '../components/StatusPicker';
 import { useDayBook } from '../store/DayBookContext';
 
 type RecurFilter = 'all' | 'fixed_solar' | 'after_completion' | 'fixed_lunar';
@@ -21,7 +22,6 @@ export const RecurringView: React.FC = () => {
     setContextMenu,
     getEffectiveArea,
     getAreaCardSurface,
-    toggleItemComplete,
   } = useDayBook();
 
   const [filter, setFilter] = useState<RecurFilter>('all');
@@ -139,12 +139,20 @@ export const RecurringView: React.FC = () => {
             return (
               <div
                 key={item.id}
+                data-item-card={`${item.id}::${effectiveOcc}`}
                 onClick={() => openItemDrawer(item.id, effectiveOcc)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setContextMenu({ item, occurrenceDate: effectiveOcc, x: e.clientX, y: e.clientY });
                 }}
-                style={{ backgroundColor: surface.bg, borderColor: surface.border }}
+                style={{
+                  backgroundColor: surface.bg,
+                  borderTopColor: surface.border,
+                  borderRightColor: surface.border,
+                  borderBottomColor: surface.border,
+                  borderLeftColor: area ? surface.accent : surface.border,
+                  borderLeftWidth: area ? 3 : 1,
+                }}
                 className={`rounded-3xl border p-4 space-y-3 cursor-pointer hover:shadow-sm transition ${
                   checkedCurrent ? 'opacity-70' : ''
                 }`}
@@ -184,21 +192,7 @@ export const RecurringView: React.FC = () => {
                     </h3>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void toggleItemComplete(item, effectiveOcc);
-                    }}
-                    className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                      checkedCurrent
-                        ? 'bg-[var(--sage)] text-white'
-                        : 'bg-[var(--bg-card)]/90 text-[var(--ink-primary)] hover:bg-[var(--accent)] hover:text-white'
-                    }`}
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    {checkedCurrent ? '本期已完' : '打卡'}
-                  </button>
+                  <StatusPicker item={item} occurrenceDate={effectiveOcc} size="sm" />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-warm)]/60 pt-2.5 text-xs text-[var(--ink-secondary)]">

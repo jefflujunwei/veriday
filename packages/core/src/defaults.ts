@@ -3,7 +3,7 @@ import type { AppSettings, Area, Status, WebhookSettings } from './types.js';
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.3.2';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 
@@ -76,23 +76,82 @@ export interface AreaColorPreset {
 }
 
 export const AREA_COLOR_PRESETS: AreaColorPreset[] = [
-  { name: '雾霾蓝', color: '#4B7296', cardBgLight: '#EEF4FA', cardBgDark: '#1F2A35' },
-  { name: '鼠尾草绿', color: '#537F65', cardBgLight: '#EDF5F0', cardBgDark: '#1E2D24' },
-  { name: '暖赭黄', color: '#B07B2F', cardBgLight: '#FBF4E4', cardBgDark: '#332919' },
-  { name: '柔珊瑚', color: '#BA5C5C', cardBgLight: '#FBEFEF', cardBgDark: '#352222' },
-  { name: '浅灰紫', color: '#786094', cardBgLight: '#F3EFF8', cardBgDark: '#2A2333' },
-  { name: '暖杏橘', color: '#C46D45', cardBgLight: '#FCF1E9', cardBgDark: '#36251D' },
-  { name: '青瓷蓝', color: '#4C828C', cardBgLight: '#ECF5F7', cardBgDark: '#1E2D30' },
-  { name: '焦糖暖褐', color: '#8E6B4B', cardBgLight: '#F6F0E9', cardBgDark: '#2E261E' },
+  { name: '钴蓝', color: '#1D4ED8', cardBgLight: '#DBEAFE', cardBgDark: '#172A4A' },
+  { name: '翠绿', color: '#047857', cardBgLight: '#D1FAE5', cardBgDark: '#123328' },
+  { name: '琥珀金', color: '#B45309', cardBgLight: '#FDE68A', cardBgDark: '#3A2A10' },
+  { name: '朱砂红', color: '#BE123C', cardBgLight: '#FECDD3', cardBgDark: '#3E1722' },
+  { name: '紫罗兰', color: '#6D28D9', cardBgLight: '#E9D5FF', cardBgDark: '#2C1B47' },
+  { name: '活力橙', color: '#C2410C', cardBgLight: '#FED7AA', cardBgDark: '#3D2012' },
+  { name: '湖青蓝', color: '#0E7490', cardBgLight: '#CFFAFE', cardBgDark: '#11333D' },
+  { name: '玫红粉', color: '#BE185D', cardBgLight: '#FBCFE8', cardBgDark: '#3D182E' },
+  { name: '靛青蓝', color: '#4338CA', cardBgLight: '#E0E7FF', cardBgDark: '#1F214A' },
+  { name: '青柠绿', color: '#4D7C0F', cardBgLight: '#D9F99D', cardBgDark: '#233312' },
+  { name: '碧玉青', color: '#0F766E', cardBgLight: '#CCFBF1', cardBgDark: '#113430' },
+  { name: '暖阳黄', color: '#A16207', cardBgLight: '#FEF08A', cardBgDark: '#393010' },
+  { name: '赤陶红', color: '#B91C1C', cardBgLight: '#FECACA', cardBgDark: '#3D1818' },
+  { name: '洋红紫', color: '#A21CAF', cardBgLight: '#F5D0FE', cardBgDark: '#38183E' },
+  { name: '焦糖棕', color: '#92400E', cardBgLight: '#F5DEC9', cardBgDark: '#362417' },
+  { name: '石墨灰', color: '#334155', cardBgLight: '#E2E8F0', cardBgDark: '#232B36' },
 ];
+
+function clampChannel(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function toHex(r: number, g: number, b: number): string {
+  return (
+    '#' +
+    [r, g, b]
+      .map((v) => clampChannel(v).toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+  );
+}
+
+/**
+ * Derive a high-contrast Area color triple (accent + light card bg + dark card bg)
+ * from any user-picked hex color.
+ */
+export function deriveAreaPaletteFromHex(hex: string): {
+  color: string;
+  cardBgLight: string;
+  cardBgDark: string;
+} {
+  const clean = hex.trim().replace(/^#/, '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    const fb = AREA_COLOR_PRESETS[0];
+    return { color: fb.color, cardBgLight: fb.cardBgLight, cardBgDark: fb.cardBgDark };
+  }
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+
+  // Ensure accent text remains legible on light card surfaces
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const accentScale = lum > 0.7 ? 0.62 : lum > 0.58 ? 0.78 : 1;
+  const color = toHex(r * accentScale, g * accentScale, b * accentScale);
+
+  // Clearly visible light surface (~22% chroma tint) & rich dark surface (~26% chroma tint)
+  const cardBgLight = toHex(r * 0.22 + 255 * 0.78, g * 0.22 + 255 * 0.78, b * 0.22 + 255 * 0.78);
+  const cardBgDark = toHex(r * 0.26 + 20 * 0.74, g * 0.26 + 24 * 0.74, b * 0.26 + 28 * 0.74);
+
+  return { color, cardBgLight, cardBgDark };
+}
 
 export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_work',
     name: '工作',
-    color: '#4B7296',
-    cardBgLight: '#EEF4FA',
-    cardBgDark: '#1F2A35',
+    color: '#1D4ED8',
+    cardBgLight: '#DBEAFE',
+    cardBgDark: '#172A4A',
     sortOrder: 0,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -100,9 +159,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_life',
     name: '生活',
-    color: '#537F65',
-    cardBgLight: '#EDF5F0',
-    cardBgDark: '#1E2D24',
+    color: '#047857',
+    cardBgLight: '#D1FAE5',
+    cardBgDark: '#123328',
     sortOrder: 1,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -110,9 +169,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_study',
     name: '学习',
-    color: '#B07B2F',
-    cardBgLight: '#FBF4E4',
-    cardBgDark: '#332919',
+    color: '#B45309',
+    cardBgLight: '#FDE68A',
+    cardBgDark: '#3A2A10',
     sortOrder: 2,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -120,9 +179,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_health',
     name: '健康',
-    color: '#BA5C5C',
-    cardBgLight: '#FBEFEF',
-    cardBgDark: '#352222',
+    color: '#BE123C',
+    cardBgLight: '#FECDD3',
+    cardBgDark: '#3E1722',
     sortOrder: 3,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -130,9 +189,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_finance',
     name: '财务',
-    color: '#786094',
-    cardBgLight: '#F3EFF8',
-    cardBgDark: '#2A2333',
+    color: '#6D28D9',
+    cardBgLight: '#E9D5FF',
+    cardBgDark: '#2C1B47',
     sortOrder: 4,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -140,9 +199,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_family',
     name: '家庭',
-    color: '#C46D45',
-    cardBgLight: '#FCF1E9',
-    cardBgDark: '#36251D',
+    color: '#C2410C',
+    cardBgLight: '#FED7AA',
+    cardBgDark: '#3D2012',
     sortOrder: 5,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
