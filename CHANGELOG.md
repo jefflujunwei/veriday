@@ -5,6 +5,22 @@
 
 ---
 
+## [0.5.3] - 2026-12-13
+
+### 新增原生 iOS 客户端支持（Xcode 工程 + 云端自动打包未签名 `.ipa`）
+- **Capacitor 7 原生 iOS 工程与自动化 `.ipa` 构建**：
+  - 集成 `@capacitor/ios` 原生工程（[apps/mobile/ios](apps/mobile/ios/App/App.xcodeproj/project.pbxproj)），配备不透明 1024×1024 品牌图标与暖纸色启动页；GitHub Release 流水线全面覆盖 **Windows + macOS 双架构 + Android + iOS** 四端六包并行构建，自动产出 `veriday-v0.5.3-ios-unsigned.ipa`。
+  - 支持通过 **SideStore / AltStore / Sideloadly / 爱思助手** 自签安装到 iPhone / iPad，或使用 Mac 上的 **Xcode** 打开 `apps/mobile/ios/App/App.xcworkspace` 直连数据线安装。
+- **Swift 原生能力桥接（`DayBookWidgetPlugin.swift`）**：
+  - 原生 `AVAudioRecorder`（AAC `.m4a`）一键语音速记与任务语音附件录制；
+  - 原生 `UIActivityViewController` 完整备份包（`v3` 含全部图片与语音）一键系统分享导出（兼容 iPhone 与 iPad Popover）；
+  - `Info.plist` 完整声明麦克风、相机、相册、本地网络权限及 `NSAppTransportSecurity` 局域网/Tailscale 直连放行。
+- **iPhone 专属体验优化**：
+  - 局域网同步配对扫码新增 `jsqr` 纯 JS 兜底解码引擎，解决 iOS WKWebView 缺少 `BarcodeDetector` 的问题，iPhone 可直接扫码秒连 Windows / Mac 同步主机；
+  - 补齐 iPhone 刘海屏 / 灵动岛 `.safe-top` 顶部安全区与 `100dvh` 视口适配，并在设置页准确区分展示 iOS / Android 存储引擎。
+
+---
+
 ## [0.5.2] - 2026-12-13
 
 ### 离线换机迁移与防丢灾备套件（方案一）

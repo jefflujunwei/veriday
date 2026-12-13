@@ -1,10 +1,10 @@
-# 派序 veriday `v0.5.2`
+# 派序 veriday `v0.5.3`
 
 <p align="left">
   <img src="./brand/logo/veriday-zh-horizontal-light.svg" alt="派序 veriday — 萌芽对勾矩阵" height="64" />
 </p>
 
-维瑞派（veripaic）生态个人效率应用——精简、本地优先（Local-first）、多主题轻手账风的个人日程、待办项目、交办跟进与周期管理工具，原生覆盖 **Windows 独立桌面端**、**macOS 独立桌面端（Apple Silicon & Intel）**、**Android 独立 APK（含 4×2 聚焦速记小部件）** 与 **私有轻量云同步服务端**。
+维瑞派（veripaic）生态个人效率应用——精简、本地优先（Local-first）、多主题轻手账风的个人日程、待办项目、交办跟进与周期管理工具，原生覆盖 **Windows 独立桌面端**、**macOS 独立桌面端（Apple Silicon & Intel）**、**Android 独立 APK（含 4×2 聚焦速记小部件）**、**iOS 原生 IPA** 与 **私有轻量云同步服务端**。
 
 - **一键下载安装包（Releases）**：https://github.com/jefflujunwei/veriday/releases/latest
   - **Windows 安装版（推荐）**：下载 `veriday-v*-win-x64-setup.exe`，双击下一步完成安装（自动创建桌面与开始菜单快捷方式）。
@@ -12,6 +12,7 @@
   - **macOS 安装版（Apple Silicon M 系列）**：下载 `veriday-v*-mac-arm64.dmg`，拖入「应用程序」；首次打开如遇未公证拦截，终端执行一次 `xattr -cr "/Applications/派序 veriday.app"` 即可永久放行。
   - **macOS 安装版（Intel 芯片）**：下载 `veriday-v*-mac-x64.dmg`，拖入「应用程序」使用。
   - **Android 手机版**：下载 `veriday-v*-android.apk` 传至手机直接点击安装（跨版本覆盖升级自动保留本地数据）。
+  - **iOS 手机版（iPhone / iPad）**：下载 `veriday-v*-ios-unsigned.ipa`，通过 **SideStore / AltStore / Sideloadly / 爱思助手** 使用个人 Apple ID 自签安装（或在 Mac 上用 Xcode 打开 `apps/mobile/ios/App/App.xcworkspace` 直装）。
 
 版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)，统一需求术语表与整体规格书见 [docs/PRODUCT_SPEC_AND_GLOSSARY.md](./docs/PRODUCT_SPEC_AND_GLOSSARY.md)，全套矢量 Logo 资产位于 [brand/logo/](./brand/logo/)。
 
@@ -22,14 +23,14 @@
 每次迭代准备发新版本时，运行一条命令即可同步更新全部 workspace、前端界面版本号与 Android `versionCode` / `versionName`：
 
 ```powershell
-npm run version:bump -- 0.5.3
+npm run version:bump -- 0.5.4
 git add -A
-git commit -m "chore: release v0.5.3"
-git tag v0.5.3
+git commit -m "chore: release v0.5.4"
+git tag v0.5.4
 git push origin main --tags
 ```
 
-推送 `v*` 标签后，GitHub Actions（`.github/workflows/release.yml`）会自动构建最新版本的 **Windows `.exe`**、**macOS `.dmg`（Apple Silicon + Intel）** 与 **Android `.apk`** 并发布到 GitHub Releases。
+推送 `v*` 标签后，GitHub Actions（`.github/workflows/release.yml`）会自动构建最新版本的 **Windows `.exe`**、**macOS `.dmg`（Apple Silicon + Intel）**、**Android `.apk`** 与 **iOS `.ipa`** 并发布到 GitHub Releases。
 
 ---
 

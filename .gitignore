@@ -17,5 +17,11 @@ apps/mobile/android/app/build/
 apps/mobile/android/app/src/main/assets/public/
 apps/mobile/android/build/
 apps/mobile/android/local.properties
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/Pods/
+apps/mobile/ios/App/build/
+apps/mobile/ios/App/ipa_stage/
+apps/mobile/ios/App/Podfile.lock
+*.ipa
 *.keystore
 *.jks

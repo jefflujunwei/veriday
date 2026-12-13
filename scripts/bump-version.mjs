@@ -63,6 +63,17 @@ gradleText = gradleText
 fs.writeFileSync(gradlePath, gradleText, 'utf-8');
 console.log(`Updated apps/mobile/android/app/build.gradle -> versionName "${nextVersion}" (versionCode ${nextCode})`);
 
+// 4. Update iOS Xcode project MARKETING_VERSION and CURRENT_PROJECT_VERSION
+const pbxprojPath = path.join(rootDir, 'apps/mobile/ios/App/App.xcodeproj/project.pbxproj');
+if (fs.existsSync(pbxprojPath)) {
+  let pbxText = fs.readFileSync(pbxprojPath, 'utf-8');
+  pbxText = pbxText
+    .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${nextVersion};`)
+    .replace(/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${nextCode};`);
+  fs.writeFileSync(pbxprojPath, pbxText, 'utf-8');
+  console.log(`Updated apps/mobile/ios/App/App.xcodeproj/project.pbxproj -> MARKETING_VERSION ${nextVersion} (build ${nextCode})`);
+}
+
 console.log('\nNext steps to publish a new release:');
 console.log(`  1. Update CHANGELOG.md for v${nextVersion}`);
 console.log(`  2. git add -A && git commit -m "chore: release v${nextVersion}"`);

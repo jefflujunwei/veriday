@@ -8,6 +8,11 @@ const config: CapacitorConfig = {
     allowMixedContent: true,
     backgroundColor: '#FAF7F2',
   },
+  ios: {
+    contentInset: 'never',
+    backgroundColor: '#FAF7F2',
+    allowsLinkPreview: false,
+  },
   server: {
     androidScheme: 'https',
   },

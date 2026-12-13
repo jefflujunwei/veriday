@@ -233,6 +233,7 @@ declare global {
     daybookDesktop?: DesktopBridge;
     Capacitor?: {
       isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
       Plugins?: {
         DayBookWidget?: CapacitorPluginWidget;
       };

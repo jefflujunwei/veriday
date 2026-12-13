@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import jsQR from 'jsqr';
 import type { DesktopLanSyncStatus } from '../storage/adapter';
 import { buildPairingUri, parsePairingCode } from '../utils/pairingCode';
 
@@ -169,10 +170,6 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
       setScanError('当前环境不支持调用摄像头，请直接复制粘贴配对码连接');
       return;
     }
-    if (typeof window.BarcodeDetector === 'undefined') {
-      setScanError('当前浏览器内核暂不支持原生扫码，请直接粘贴电脑端复制的配对码');
-      return;
-    }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -182,7 +179,14 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
       streamRef.current = stream;
       setScanning(true);
 
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      const nativeDetector =
+        typeof window.BarcodeDetector !== 'undefined'
+          ? new window.BarcodeDetector({ formats: ['qr_code'] })
+          : null;
+      const canvas = nativeDetector ? null : document.createElement('canvas');
+      const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+      let lastDecodeAt = 0;
+
       window.setTimeout(() => {
         const video = videoRef.current;
         if (!video) return;
@@ -191,13 +195,35 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
 
         const loop = async () => {
           if (!streamRef.current || !videoRef.current) return;
-          if (videoRef.current.readyState >= 2) {
+          const v = videoRef.current;
+          const now = Date.now();
+          if (v.readyState >= 2 && now - lastDecodeAt >= 140) {
+            lastDecodeAt = now;
             try {
-              const codes = await detector.detect(videoRef.current);
-              const matched = codes.find((c) => c.rawValue?.startsWith('veriday-pair://'));
-              if (matched?.rawValue) {
+              let foundUri: string | null = null;
+              if (nativeDetector) {
+                const codes = await nativeDetector.detect(v);
+                foundUri =
+                  codes.find((c) => c.rawValue?.startsWith('veriday-pair://'))?.rawValue ?? null;
+              } else if (canvas && ctx && v.videoWidth > 0 && v.videoHeight > 0) {
+                const maxSide = 480;
+                const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+                const w = Math.max(1, Math.round(v.videoWidth * scale));
+                const h = Math.max(1, Math.round(v.videoHeight * scale));
+                if (canvas.width !== w || canvas.height !== h) {
+                  canvas.width = w;
+                  canvas.height = h;
+                }
+                ctx.drawImage(v, 0, 0, w, h);
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+                if (decoded?.data?.startsWith('veriday-pair://')) {
+                  foundUri = decoded.data;
+                }
+              }
+              if (foundUri) {
                 stopScanner();
-                await applyRawPairString(matched.rawValue);
+                await applyRawPairString(foundUri);
                 return;
               }
             } catch {

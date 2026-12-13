@@ -204,7 +204,10 @@ body,
   background: var(--ink-muted);
 }
 
-/* Safe area padding on Android edge-to-edge */
+/* Safe area padding on iOS notch/Dynamic Island & Android edge-to-edge */
+.safe-top {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+}
 .safe-bottom {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }

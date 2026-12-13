@@ -443,7 +443,7 @@ const MainShell: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden paper-canvas">
+    <div className="flex h-[100dvh] w-screen overflow-hidden paper-canvas">
       {/* Desktop Left Edge Hot-Zone & Subtle Corner Trigger when Auto-Hidden */}
       {!sidebarPinned && (
         <>
@@ -490,7 +490,7 @@ const MainShell: React.FC = () => {
       {/* Main Content + Desktop Side-Peek Container */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Mobile Header */}
-        <header className="flex md:hidden items-center justify-between border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/95 px-4 py-2.5 backdrop-blur-xs">
+        <header className="safe-top flex md:hidden items-center justify-between border-b border-[var(--border-warm)] bg-[var(--bg-sidebar)]/95 px-4 pb-2.5 backdrop-blur-xs">
           <div className="flex items-center gap-2">
             <BrandMark className="h-7 w-7 shrink-0" />
             <span className="text-sm font-bold text-[var(--ink-primary)]">{APP_NAME}</span>

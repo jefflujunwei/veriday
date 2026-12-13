@@ -1,11 +1,14 @@
 {
   "name": "@daybook/mobile",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "scripts": {
     "sync": "cap sync android",
+    "sync:ios": "cap sync ios",
     "open": "cap open android",
-    "copy": "cap copy android"
+    "open:ios": "cap open ios",
+    "copy": "cap copy android",
+    "copy:ios": "cap copy ios"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
@@ -13,6 +16,7 @@
     "@capacitor/cli": "^7.0.0",
     "@capacitor/core": "^7.0.0",
     "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/ios": "^7.6.11",
     "@capacitor/preferences": "^7.0.0"
   }
 }
