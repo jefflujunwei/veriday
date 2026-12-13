@@ -11,7 +11,7 @@
   - **Windows 绿色便携版**：下载 `veriday-v*-win-x64-portable.exe`，免安装双击即用。
   - **Android 手机版**：下载 `veriday-v*-android.apk` 传至手机直接点击安装（跨版本覆盖升级自动保留本地数据）。
 
-版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)，全套矢量 Logo 资产位于 [brand/logo/](./brand/logo/)。
+版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)，统一需求术语表与整体规格书见 [docs/PRODUCT_SPEC_AND_GLOSSARY.md](./docs/PRODUCT_SPEC_AND_GLOSSARY.md)，全套矢量 Logo 资产位于 [brand/logo/](./brand/logo/)。
 
 ---
 
