@@ -5,6 +5,16 @@
 
 ---
 
+## [0.5.1] - 2026-12-13
+
+### 新增 macOS 桌面端双架构支持（Apple Silicon `arm64` + Intel `x64`）
+- **macOS 原生 `.dmg` 双架构打包**：新增 `veriday-v0.5.1-mac-arm64.dmg`（M1/M2/M3/M4 芯片）与 `veriday-v0.5.1-mac-x64.dmg`（Intel 芯片），GitHub Release 流水线全面覆盖 **Windows + macOS + Android** 三端自动打包。
+- **macOS 原生体验细节适配**：
+  - 补齐标准 macOS 菜单栏（完整支持 `Cmd+C / Cmd+V / Cmd+Z / Cmd+A` 剪贴板与编辑快捷键、`Cmd+Q` 退出与 Dock 图标点击唤回主窗口）。
+  - 菜单栏托盘图标适配 Retina 尺寸，内置麦克风、摄像头与局域网权限声明，支持在 Mac 上一键开启局域网同步主机与手机扫码互通（自动识别 `en0` Wi-Fi 与 `utun` Tailscale 网卡，过滤 `awdl`/`bridge` 虚拟网卡）。
+
+---
+
 ## [0.5.0] - 2026-12-13
 
 ### P0 双端闭环升级：PC 内嵌局域网同步主机 + PC 速记智能自然语言与语音

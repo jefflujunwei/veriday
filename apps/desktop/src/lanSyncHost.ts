@@ -46,7 +46,7 @@ export function discoverLanAddresses(port: number): LanAddressCandidate[] {
   for (const [name, entries] of Object.entries(ifaces)) {
     if (!entries) continue;
     const lowerName = name.toLowerCase();
-    const isVirtual = /vethernet|wsl|hyper-v|docker|vmware|virtualbox|loopback|vbox/.test(lowerName);
+    const isVirtual = /vethernet|wsl|hyper-v|docker|vmware|virtualbox|loopback|vbox|bridge|awdl|llw/.test(lowerName);
 
     for (const info of entries) {
       if (info.family !== 'IPv4' || info.internal) continue;
@@ -60,7 +60,11 @@ export function discoverLanAddresses(port: number): LanAddressCandidate[] {
         label = 'Tailscale / 组网';
       } else if (ip.startsWith('192.168.') || ip.startsWith('10.')) {
         priority = isVirtual ? 60 : 10;
-        label = isVirtual ? '虚拟网卡' : /wi-?fi|wlan|无线/i.test(name) ? 'Wi-Fi 局域网' : '有线局域网';
+        label = isVirtual
+          ? '虚拟网卡'
+          : /wi-?fi|wlan|无线|^en0$/i.test(name)
+            ? 'Wi-Fi 局域网'
+            : '有线局域网';
       } else if (ip.startsWith('172.')) {
         priority = isVirtual ? 70 : 30;
         label = isVirtual ? '虚拟网卡' : '内网';

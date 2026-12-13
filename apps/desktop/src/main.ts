@@ -15,6 +15,7 @@ import { DesktopLocalStore } from './db';
 import { DesktopLanSyncHost } from './lanSyncHost';
 import { buildVeridayIconPng } from './trayIcon';
 
+const isMac = process.platform === 'darwin';
 let mainWindow: BrowserWindow | null = null;
 let quickAddWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -23,6 +24,56 @@ let lanSyncHost: DesktopLanSyncHost | null = null;
 let isQuitting = false;
 let quickAddKeepOpen = false;
 let currentShortcut = 'Alt+Shift+Space';
+
+function setupMacAppMenu(): void {
+  if (!isMac) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '派序 veriday',
+      submenu: [
+        { role: 'about', label: '关于 派序 veriday' },
+        { type: 'separator' },
+        { label: `快速速记 (${currentShortcut})`, click: () => toggleQuickAddWindow() },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏 派序' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '显示全部' },
+        { type: 'separator' },
+        {
+          label: '退出 派序',
+          accelerator: 'Command+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'pasteAndMatchStyle', label: '粘贴并匹配样式' },
+        { role: 'delete', label: '删除' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { role: 'close', label: '关闭窗口' },
+      ],
+    },
+  ]);
+  Menu.setApplicationMenu(menu);
+}
 
 function resolveWebEntry(): { devUrl?: string; indexPath?: string } {
   if (process.env.DAYBOOK_DEV_URL) {
@@ -55,7 +106,7 @@ function createMainWindow(): BrowserWindow {
     title: '派序 veriday',
     icon,
     backgroundColor: '#FAF7F2',
-    autoHideMenuBar: true,
+    autoHideMenuBar: !isMac,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -63,7 +114,9 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  win.setMenuBarVisibility(false);
+  if (!isMac) {
+    win.setMenuBarVisibility(false);
+  }
   loadRoute(win);
 
   win.on('close', (event) => {
@@ -172,16 +225,21 @@ function rebuildTrayMenu(): void {
 }
 
 function setupTray(): void {
-  const icon = nativeImage.createFromBuffer(buildVeridayIconPng(32, 'emblem'));
+  const rawIcon = nativeImage.createFromBuffer(
+    buildVeridayIconPng(isMac ? 36 : 32, 'emblem'),
+  );
+  const icon = isMac ? rawIcon.resize({ width: 18, height: 18 }) : rawIcon;
   tray = new Tray(icon);
   tray.setToolTip('派序 veriday · 维瑞派个人轻手账');
-  tray.on('click', () => {
-    if (mainWindow && mainWindow.isVisible()) {
-      mainWindow.focus();
-    } else {
-      showMainWindow();
-    }
-  });
+  if (!isMac) {
+    tray.on('click', () => {
+      if (mainWindow && mainWindow.isVisible()) {
+        mainWindow.focus();
+      } else {
+        showMainWindow();
+      }
+    });
+  }
   rebuildTrayMenu();
 }
 
@@ -292,6 +350,10 @@ if (!gotLock) {
       app.getVersion(),
     );
     setupIpc();
+    setupMacAppMenu();
+    if (isMac && app.dock) {
+      app.dock.setIcon(nativeImage.createFromBuffer(buildVeridayIconPng(256, 'tile')));
+    }
     mainWindow = createMainWindow();
     setupTray();
 
@@ -307,6 +369,10 @@ if (!gotLock) {
         ? savedSettings.quickAddShortcut
         : 'Alt+Shift+Space';
     registerQuickShortcut(shortcut);
+  });
+
+  app.on('activate', () => {
+    showMainWindow();
   });
 
   app.on('before-quit', () => {

@@ -54,7 +54,7 @@ const DEFAULT_SETTINGS = {
   themeMode: 'system',
   syncServerUrl: '',
   syncAuthToken: '',
-  deviceName: 'Windows PC',
+  deviceName: process.platform === 'darwin' ? 'macOS' : 'Windows PC',
   quickAddShortcut: 'Alt+Shift+Space',
   weekStartsOn: 7,
   lastServerSeq: 0,

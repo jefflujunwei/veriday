@@ -206,7 +206,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               偏好与同步设置 <span className="ml-1 text-xs font-normal text-[var(--ink-muted)]">v{APP_VERSION}</span>
             </h2>
             <p className="text-xs text-[var(--ink-muted)]">
-              当前存储引擎：{adapterKind === 'electron' ? 'Windows 本地 SQLite' : adapterKind === 'capacitor' ? 'Android 本地存储 + 桌面小组件' : '浏览器 IndexedDB 本地缓存'}
+              当前存储引擎：{adapterKind === 'electron' ? '桌面端本地 SQLite' : adapterKind === 'capacitor' ? 'Android 本地存储 + 桌面小组件' : '浏览器 IndexedDB 本地缓存'}
             </p>
           </div>
           <button
@@ -1042,7 +1042,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
               {adapterKind === 'electron' && (
                 <section className="space-y-2">
-                  <h3 className="text-sm font-semibold text-[var(--ink-primary)]">Windows 全局速记快捷键</h3>
+                  <h3 className="text-sm font-semibold text-[var(--ink-primary)]">桌面全局速记快捷键</h3>
                   <div className="flex items-center gap-2 text-xs">
                     <input
                       type="text"

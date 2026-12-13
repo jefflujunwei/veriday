@@ -230,7 +230,7 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
               </span>
               <div>
                 <h3 className="text-sm font-bold text-[var(--ink-primary)]">
-                  本机局域网同步主机（PC ↔ 安卓直连）
+                  本机局域网同步主机（电脑 ↔ 手机直连）
                 </h3>
                 <p className="text-[11px] text-[var(--ink-muted)]">
                   免买云服务器、免敲命令行，开启后手机扫码或粘配对码即可同步文字、截图与录音
@@ -375,7 +375,7 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
 
                   <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
                     打开手机端「派序 → 设置 → 私有同步」点击 <b>扫码配对</b> 或粘贴配对码即可秒连。
-                    首次开启如遇 Windows 防火墙提示，请勾选「专用网络」点允许。
+                    首次开启如遇系统防火墙或局域网权限提示，点允许即可。
                   </p>
                 </div>
               </div>
@@ -397,7 +397,7 @@ export const LanSyncPairPanel: React.FC<LanSyncPairPanelProps> = ({
                   一键配对电脑端（扫码 / 配对码）
                 </h3>
                 <p className="text-[11px] text-[var(--ink-muted)]">
-                  在 Windows 端开启「局域网同步主机」后，扫描二维码或粘贴配对码即可免手填连接
+                  在桌面端（Windows / macOS）开启「局域网同步主机」后，扫描二维码或粘贴配对码即可免手填连接
                 </p>
               </div>
             </div>
