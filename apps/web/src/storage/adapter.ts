@@ -140,6 +140,42 @@ export interface DesktopLanSyncStatus {
   error?: string;
 }
 
+export interface DesktopAutoBackupConfig {
+  enabled: boolean;
+  dirPath: string;
+  intervalHours: number;
+  keepCount: number;
+  includeBlobs: boolean;
+  lastBackupAt: string | null;
+  lastBackupFile: string | null;
+  lastBackupBytes: number;
+  lastBlobCount: number;
+  lastError: string | null;
+}
+
+export interface DesktopBackupWriteResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  bytes?: number;
+  blobCount?: number;
+  missingBlobCount?: number;
+  prunedCount?: number;
+  backedUpAt?: string;
+  error?: string;
+}
+
+export interface DesktopBackupImportResult {
+  ok: boolean;
+  canceled?: boolean;
+  version?: number;
+  itemCount?: number;
+  projectCount?: number;
+  areaCount?: number;
+  blobCount?: number;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   loadSnapshot: () => Promise<LocalSnapshot>;
@@ -159,6 +195,20 @@ export interface DesktopBridge {
     port?: number;
     regenerateSecret?: boolean;
   }) => Promise<DesktopLanSyncStatus>;
+  getDataDir?: () => Promise<string>;
+  openDataDir?: () => Promise<{ ok: boolean; error?: string }>;
+  openFolder?: (dirPath: string) => Promise<{ ok: boolean; error?: string }>;
+  pickBackupDir?: () => Promise<{ canceled: boolean; dirPath: string }>;
+  getAutoBackupConfig?: () => Promise<DesktopAutoBackupConfig>;
+  updateAutoBackupConfig?: (
+    patch: Partial<DesktopAutoBackupConfig>,
+  ) => Promise<DesktopAutoBackupConfig>;
+  runAutoBackupNow?: () => Promise<{
+    result: DesktopBackupWriteResult;
+    config: DesktopAutoBackupConfig;
+  }>;
+  exportBackupDialog?: (includeBlobs?: boolean) => Promise<DesktopBackupWriteResult>;
+  importBackupDialog?: () => Promise<DesktopBackupImportResult>;
   setQuickAddKeepOpen?: (keepOpen: boolean) => void;
   closeQuickAdd?: () => void;
   notifyQuickAddSaved?: () => void;
@@ -175,6 +225,7 @@ export interface CapacitorPluginWidget {
   startVoiceRecording?(): Promise<{ ok: boolean }>;
   stopVoiceRecording?(): Promise<NativeVoiceRecordingResult>;
   cancelVoiceRecording?(): Promise<void>;
+  shareBackupFile?(opts: { filename: string; content: string }): Promise<{ ok: boolean; path?: string }>;
 }
 
 declare global {

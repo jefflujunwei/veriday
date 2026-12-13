@@ -21,6 +21,38 @@ export interface LanPullResult {
   serverTime: string;
 }
 
+export interface AutoBackupConfig {
+  enabled: boolean;
+  dirPath: string;
+  intervalHours: number;
+  keepCount: number;
+  includeBlobs: boolean;
+  lastBackupAt: string | null;
+  lastBackupFile: string | null;
+  lastBackupBytes: number;
+  lastBlobCount: number;
+  lastError: string | null;
+}
+
+export interface BackupWriteResult {
+  ok: boolean;
+  filePath: string;
+  bytes: number;
+  blobCount: number;
+  missingBlobCount: number;
+  prunedCount: number;
+  backedUpAt: string;
+  error?: string;
+}
+
+export interface BackupRestoreResult {
+  version: number;
+  itemCount: number;
+  projectCount: number;
+  areaCount: number;
+  blobCount: number;
+}
+
 interface StatementLike {
   get: (...params: unknown[]) => unknown;
   all: (...params: unknown[]) => unknown[];
@@ -656,6 +688,273 @@ export class DesktopLocalStore {
 
   hasBlob(sha256: string): boolean {
     return fs.existsSync(this.safeBlobPath(sha256));
+  }
+
+  getDataDir(): string {
+    return this.dataDir;
+  }
+
+  getAutoBackupConfig(): AutoBackupConfig {
+    const raw = this.getMetaValue<Partial<AutoBackupConfig>>('auto_backup_config') ?? {};
+    return {
+      enabled: Boolean(raw.enabled),
+      dirPath: typeof raw.dirPath === 'string' ? raw.dirPath : '',
+      intervalHours:
+        typeof raw.intervalHours === 'number' && raw.intervalHours >= 1 && raw.intervalHours <= 720
+          ? Math.round(raw.intervalHours)
+          : 24,
+      keepCount:
+        typeof raw.keepCount === 'number' && raw.keepCount >= 1 && raw.keepCount <= 100
+          ? Math.round(raw.keepCount)
+          : 7,
+      includeBlobs: raw.includeBlobs !== false,
+      lastBackupAt: typeof raw.lastBackupAt === 'string' ? raw.lastBackupAt : null,
+      lastBackupFile: typeof raw.lastBackupFile === 'string' ? raw.lastBackupFile : null,
+      lastBackupBytes: typeof raw.lastBackupBytes === 'number' ? raw.lastBackupBytes : 0,
+      lastBlobCount: typeof raw.lastBlobCount === 'number' ? raw.lastBlobCount : 0,
+      lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+    };
+  }
+
+  saveAutoBackupConfig(patch: Partial<AutoBackupConfig>): AutoBackupConfig {
+    const cur = this.getAutoBackupConfig();
+    const next: AutoBackupConfig = {
+      enabled: patch.enabled ?? cur.enabled,
+      dirPath: typeof patch.dirPath === 'string' ? patch.dirPath.trim() : cur.dirPath,
+      intervalHours:
+        typeof patch.intervalHours === 'number' && patch.intervalHours >= 1 && patch.intervalHours <= 720
+          ? Math.round(patch.intervalHours)
+          : cur.intervalHours,
+      keepCount:
+        typeof patch.keepCount === 'number' && patch.keepCount >= 1 && patch.keepCount <= 100
+          ? Math.round(patch.keepCount)
+          : cur.keepCount,
+      includeBlobs: patch.includeBlobs ?? cur.includeBlobs,
+      lastBackupAt: patch.lastBackupAt !== undefined ? patch.lastBackupAt : cur.lastBackupAt,
+      lastBackupFile: patch.lastBackupFile !== undefined ? patch.lastBackupFile : cur.lastBackupFile,
+      lastBackupBytes: patch.lastBackupBytes !== undefined ? patch.lastBackupBytes : cur.lastBackupBytes,
+      lastBlobCount: patch.lastBlobCount !== undefined ? patch.lastBlobCount : cur.lastBlobCount,
+      lastError: patch.lastError !== undefined ? patch.lastError : cur.lastError,
+    };
+    this.setMetaValue('auto_backup_config', next);
+    return next;
+  }
+
+  buildFullBackupBundle(
+    includeBlobs = true,
+    appVersion?: string,
+  ): { json: string; bytes: number; blobCount: number; missingBlobCount: number } {
+    const snap = this.loadSnapshot();
+    const attachments = (snap.attachments as Array<Record<string, unknown>>) ?? [];
+    const blobs: Record<string, { mimeType: string; size: number; base64: string }> = {};
+    let blobCount = 0;
+    let missingBlobCount = 0;
+
+    if (includeBlobs) {
+      const seen = new Set<string>();
+      for (const att of attachments) {
+        const sha = typeof att.sha256 === 'string' ? att.sha256.toLowerCase() : '';
+        if (!/^[a-f0-9]{64}$/.test(sha) || seen.has(sha)) continue;
+        seen.add(sha);
+        try {
+          const bytes = this.getBlob(sha);
+          if (!bytes) {
+            missingBlobCount += 1;
+            continue;
+          }
+          blobs[sha] = {
+            mimeType: typeof att.mimeType === 'string' && att.mimeType ? att.mimeType : 'application/octet-stream',
+            size: bytes.byteLength,
+            base64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),
+          };
+          blobCount += 1;
+        } catch {
+          missingBlobCount += 1;
+        }
+      }
+    }
+
+    const bundle: Record<string, unknown> = {
+      version: includeBlobs ? 3 : 2,
+      exportedAt: new Date().toISOString(),
+      ...(appVersion ? { appVersion } : {}),
+      data: {
+        statuses: snap.statuses ?? DEFAULT_STATUSES,
+        areas: snap.areas ?? DEFAULT_AREAS,
+        projects: snap.projects ?? [],
+        items: snap.items ?? [],
+        subtasks: snap.subtasks ?? [],
+        completionLogs: snap.completionLogs ?? [],
+        attachments,
+      },
+      ...(includeBlobs ? { blobs } : {}),
+    };
+
+    const json = JSON.stringify(bundle);
+    return {
+      json,
+      bytes: Buffer.byteLength(json, 'utf8'),
+      blobCount,
+      missingBlobCount,
+    };
+  }
+
+  exportBackupToFile(
+    filePath: string,
+    includeBlobs = true,
+    appVersion?: string,
+  ): BackupWriteResult {
+    const backedUpAt = new Date().toISOString();
+    try {
+      const parent = path.dirname(filePath);
+      fs.mkdirSync(parent, { recursive: true });
+      const { json, bytes, blobCount, missingBlobCount } = this.buildFullBackupBundle(
+        includeBlobs,
+        appVersion,
+      );
+      const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, json, 'utf8');
+      fs.renameSync(tmp, filePath);
+      return {
+        ok: true,
+        filePath,
+        bytes,
+        blobCount,
+        missingBlobCount,
+        prunedCount: 0,
+        backedUpAt,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        filePath,
+        bytes: 0,
+        blobCount: 0,
+        missingBlobCount: 0,
+        prunedCount: 0,
+        backedUpAt,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  runAutoBackup(appVersion?: string): BackupWriteResult {
+    const cfg = this.getAutoBackupConfig();
+    const now = new Date();
+    const backedUpAt = now.toISOString();
+    if (!cfg.dirPath.trim()) {
+      const error = '尚未选择自动备份目录';
+      this.saveAutoBackupConfig({ lastError: error });
+      return {
+        ok: false,
+        filePath: '',
+        bytes: 0,
+        blobCount: 0,
+        missingBlobCount: 0,
+        prunedCount: 0,
+        backedUpAt,
+        error,
+      };
+    }
+
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const suffix = cfg.includeBlobs ? 'full' : 'lite';
+    const fileName = `veriday-backup-${stamp}-${suffix}.json`;
+    const filePath = path.join(cfg.dirPath, fileName);
+
+    const writeRes = this.exportBackupToFile(filePath, cfg.includeBlobs, appVersion);
+    if (!writeRes.ok) {
+      this.saveAutoBackupConfig({ lastError: writeRes.error ?? '备份写入失败' });
+      return writeRes;
+    }
+
+    let prunedCount = 0;
+    try {
+      const files = fs
+        .readdirSync(cfg.dirPath)
+        .filter((name) => /^veriday-backup-\d{8}-\d{6}-(full|lite)\.json$/.test(name))
+        .sort((a, b) => b.localeCompare(a));
+      const excess = files.slice(Math.max(1, cfg.keepCount));
+      for (const oldName of excess) {
+        try {
+          fs.unlinkSync(path.join(cfg.dirPath, oldName));
+          prunedCount += 1;
+        } catch {
+          // ignore locked file
+        }
+      }
+    } catch {
+      // ignore pruning error
+    }
+
+    this.saveAutoBackupConfig({
+      lastBackupAt: backedUpAt,
+      lastBackupFile: filePath,
+      lastBackupBytes: writeRes.bytes,
+      lastBlobCount: writeRes.blobCount,
+      lastError: null,
+    });
+
+    return {
+      ...writeRes,
+      prunedCount,
+    };
+  }
+
+  importBackupFromFile(filePath: string): BackupRestoreResult {
+    const rawText = fs.readFileSync(filePath, 'utf8');
+    let parsed: {
+      version?: number;
+      data?: Record<string, unknown>;
+      blobs?: Record<string, { base64?: string }>;
+    };
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new Error('备份文件不是有效的 JSON 格式');
+    }
+    if (!parsed || !parsed.data || typeof parsed.data !== 'object') {
+      throw new Error('备份文件缺少 data 字段，格式不正确');
+    }
+
+    let blobCount = 0;
+    if (parsed.blobs && typeof parsed.blobs === 'object') {
+      for (const [sha, entry] of Object.entries(parsed.blobs)) {
+        const clean = sha.toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(clean)) continue;
+        if (!entry || typeof entry.base64 !== 'string' || !entry.base64) continue;
+        const buf = Buffer.from(entry.base64, 'base64');
+        this.putBlob(clean, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        blobCount += 1;
+      }
+    }
+
+    const d = parsed.data as Record<string, Array<Record<string, unknown> & { id: string }>>;
+    const changeset: Record<string, Array<Record<string, unknown> & { id: string }>> = {
+      statuses:
+        Array.isArray(d.statuses) && d.statuses.length > 0
+          ? d.statuses
+          : (DEFAULT_STATUSES as unknown as Array<Record<string, unknown> & { id: string }>),
+      areas:
+        Array.isArray(d.areas) && d.areas.length > 0
+          ? d.areas
+          : (DEFAULT_AREAS as unknown as Array<Record<string, unknown> & { id: string }>),
+      projects: Array.isArray(d.projects) ? d.projects : [],
+      items: Array.isArray(d.items) ? d.items : [],
+      subtasks: Array.isArray(d.subtasks) ? d.subtasks : [],
+      completionLogs: Array.isArray(d.completionLogs) ? d.completionLogs : [],
+      attachments: Array.isArray(d.attachments) ? d.attachments : [],
+    };
+
+    this.replaceAllData(changeset, true);
+    return {
+      version: typeof parsed.version === 'number' ? parsed.version : 2,
+      itemCount: changeset.items.filter((i) => !i.deletedAt).length,
+      projectCount: changeset.projects.filter((p) => !p.deletedAt).length,
+      areaCount: changeset.areas.filter((a) => !a.deletedAt).length,
+      blobCount,
+    };
   }
 
   close(): void {

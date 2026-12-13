@@ -21,6 +21,17 @@ contextBridge.exposeInMainWorld('daybookDesktop', {
   getLanSyncStatus: () => ipcRenderer.invoke('daybook:getLanSyncStatus'),
   configureLanSync: (opts: { enabled: boolean; port?: number; regenerateSecret?: boolean }) =>
     ipcRenderer.invoke('daybook:configureLanSync', opts),
+  getDataDir: () => ipcRenderer.invoke('daybook:getDataDir'),
+  openDataDir: () => ipcRenderer.invoke('daybook:openDataDir'),
+  openFolder: (dirPath: string) => ipcRenderer.invoke('daybook:openFolder', dirPath),
+  pickBackupDir: () => ipcRenderer.invoke('daybook:pickBackupDir'),
+  getAutoBackupConfig: () => ipcRenderer.invoke('daybook:getAutoBackupConfig'),
+  updateAutoBackupConfig: (patch: Record<string, unknown>) =>
+    ipcRenderer.invoke('daybook:updateAutoBackupConfig', patch),
+  runAutoBackupNow: () => ipcRenderer.invoke('daybook:runAutoBackupNow'),
+  exportBackupDialog: (includeBlobs = true) =>
+    ipcRenderer.invoke('daybook:exportBackupDialog', includeBlobs),
+  importBackupDialog: () => ipcRenderer.invoke('daybook:importBackupDialog'),
   setQuickAddKeepOpen: (keepOpen: boolean) =>
     ipcRenderer.send('daybook:setQuickAddKeepOpen', keepOpen),
   closeQuickAdd: () => ipcRenderer.send('daybook:closeQuickAdd'),

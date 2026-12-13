@@ -6,12 +6,14 @@ import {
   Menu,
   Tray,
   app,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
   screen,
+  shell,
 } from 'electron';
-import { DesktopLocalStore } from './db';
+import { DesktopLocalStore, type AutoBackupConfig } from './db';
 import { DesktopLanSyncHost } from './lanSyncHost';
 import { buildVeridayIconPng } from './trayIcon';
 
@@ -21,9 +23,21 @@ let quickAddWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let store: DesktopLocalStore | null = null;
 let lanSyncHost: DesktopLanSyncHost | null = null;
+let autoBackupTimer: NodeJS.Timeout | null = null;
 let isQuitting = false;
 let quickAddKeepOpen = false;
 let currentShortcut = 'Alt+Shift+Space';
+
+function maybeRunScheduledBackup(minElapsedMs?: number): void {
+  if (!store) return;
+  const cfg = store.getAutoBackupConfig();
+  if (!cfg.enabled || !cfg.dirPath.trim()) return;
+  const thresholdMs = minElapsedMs ?? Math.max(1, cfg.intervalHours) * 3600_000;
+  const lastMs = cfg.lastBackupAt ? Date.parse(cfg.lastBackupAt) : 0;
+  if (!lastMs || !Number.isFinite(lastMs) || Date.now() - lastMs >= thresholdMs) {
+    store.runAutoBackup(app.getVersion());
+  }
+}
 
 function setupMacAppMenu(): void {
   if (!isMac) return;
@@ -314,6 +328,88 @@ function setupIpc(): void {
     },
   );
 
+  // Local data folder & scheduled auto-backup IPC
+  ipcMain.handle('daybook:getDataDir', () => store!.getDataDir());
+  ipcMain.handle('daybook:openDataDir', async () => {
+    const err = await shell.openPath(store!.getDataDir());
+    return { ok: !err, error: err || undefined };
+  });
+  ipcMain.handle('daybook:openFolder', async (_e, dirPath: string) => {
+    if (!dirPath || !fs.existsSync(dirPath)) {
+      return { ok: false, error: '目录不存在' };
+    }
+    const err = await shell.openPath(dirPath);
+    return { ok: !err, error: err || undefined };
+  });
+  ipcMain.handle('daybook:pickBackupDir', async () => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const opts = {
+      title: '选择自动备份目录（推荐 OneDrive / iCloud / 坚果云等同步盘目录）',
+      properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
+    };
+    const res = owner
+      ? await dialog.showOpenDialog(owner, opts)
+      : await dialog.showOpenDialog(opts);
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, dirPath: '' };
+    }
+    return { canceled: false, dirPath: res.filePaths[0] };
+  });
+  ipcMain.handle('daybook:getAutoBackupConfig', () => store!.getAutoBackupConfig());
+  ipcMain.handle(
+    'daybook:updateAutoBackupConfig',
+    (_e, patch: Partial<AutoBackupConfig>) => store!.saveAutoBackupConfig(patch),
+  );
+  ipcMain.handle('daybook:runAutoBackupNow', () => {
+    const result = store!.runAutoBackup(app.getVersion());
+    return { result, config: store!.getAutoBackupConfig() };
+  });
+  ipcMain.handle('daybook:exportBackupDialog', async (_e, includeBlobs = true) => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const stamp = new Date().toISOString().slice(0, 10);
+    const defaultName = `veriday-backup-${stamp}-${includeBlobs ? 'full' : 'lite'}.json`;
+    const saveOpts = {
+      title: includeBlobs ? '导出完整备份包（含全部图片与语音）' : '导出轻量文字备份（JSON）',
+      defaultPath: path.join(app.getPath('downloads'), defaultName),
+      filters: [{ name: '派序备份文件 (*.json)', extensions: ['json'] }],
+    };
+    const res = owner
+      ? await dialog.showSaveDialog(owner, saveOpts)
+      : await dialog.showSaveDialog(saveOpts);
+    if (res.canceled || !res.filePath) {
+      return { canceled: true, ok: false };
+    }
+    const writeRes = store!.exportBackupToFile(res.filePath, Boolean(includeBlobs), app.getVersion());
+    return { canceled: false, ...writeRes };
+  });
+  ipcMain.handle('daybook:importBackupDialog', async () => {
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const openOpts = {
+      title: '选择派序备份文件恢复数据',
+      properties: ['openFile'] as Array<'openFile'>,
+      filters: [{ name: '派序备份文件 (*.json)', extensions: ['json'] }],
+    };
+    const res = owner
+      ? await dialog.showOpenDialog(owner, openOpts)
+      : await dialog.showOpenDialog(openOpts);
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, ok: false };
+    }
+    try {
+      const summary = store!.importBackupFromFile(res.filePaths[0]);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('daybook:external-change');
+      }
+      return { canceled: false, ok: true, ...summary };
+    } catch (err) {
+      return {
+        canceled: false,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
   ipcMain.on('daybook:setQuickAddKeepOpen', (_e, keepOpen: boolean) => {
     quickAddKeepOpen = Boolean(keepOpen);
   });
@@ -369,6 +465,10 @@ if (!gotLock) {
         ? savedSettings.quickAddShortcut
         : 'Alt+Shift+Space';
     registerQuickShortcut(shortcut);
+
+    // Periodic silent auto-backup scheduler (20s post-boot check + every 30m check)
+    setTimeout(() => maybeRunScheduledBackup(), 20_000);
+    autoBackupTimer = setInterval(() => maybeRunScheduledBackup(), 30 * 60_000);
   });
 
   app.on('activate', () => {
@@ -377,6 +477,11 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (autoBackupTimer) {
+      clearInterval(autoBackupTimer);
+      autoBackupTimer = null;
+    }
+    maybeRunScheduledBackup(60 * 60_000);
     globalShortcut.unregisterAll();
     void lanSyncHost?.stop();
     store?.close();

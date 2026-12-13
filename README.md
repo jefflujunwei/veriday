@@ -1,4 +1,4 @@
-# 派序 veriday `v0.5.1`
+# 派序 veriday `v0.5.2`
 
 <p align="left">
   <img src="./brand/logo/veriday-zh-horizontal-light.svg" alt="派序 veriday — 萌芽对勾矩阵" height="64" />
@@ -22,10 +22,10 @@
 每次迭代准备发新版本时，运行一条命令即可同步更新全部 workspace、前端界面版本号与 Android `versionCode` / `versionName`：
 
 ```powershell
-npm run version:bump -- 0.5.2
+npm run version:bump -- 0.5.3
 git add -A
-git commit -m "chore: release v0.5.2"
-git tag v0.5.2
+git commit -m "chore: release v0.5.3"
+git tag v0.5.3
 git push origin main --tags
 ```
 
@@ -46,7 +46,7 @@ git push origin main --tags
   - 弹性周期（完成后 N 天/周/月）与 **农历周期**（生日/传统节日，闰月与小月自动贴合）。
   - 单次实例支持独立拖拽改期、顺延或「仅删本次」而不影响前后其他周期；完成当期后原地保留为删除线。
 - **日历与轻复盘**：月历内置农历、二十四节气、法定节假日「休 / 班」标示；复盘页自带近半年维瑞派四阶「光合绿」完成热力图。
-- **双通道 Local-first 同步**：离线秒开读写；结构化数据走 SQLite 增量同步（离线并发改备注自动双版本保留不丢字），图片/附件走 SHA-256 去重缓存与按需同步。
+- **双通道 Local-first 同步与离线防丢灾备**：离线秒开读写；桌面端内置零配置局域网同步主机（扫码/配对码直连），支持单文件 `v3` 完整备份包（内嵌全部图片与语音原文件）、桌面端定时自动备份至 OneDrive / iCloud / 坚果云同步盘并滚动清理旧档，以及手机端「旧电脑换新一键全量推送救回」。
 - **外部机器人定时简报**：由私有服务端定时推送每日简报（逾期 / 今日 / 周期 / 交办待盯）到 **企业微信 / 飞书（支持签名校验）/ 通用 Webhook**。
 - **双端专属效率能力**：
   - **Windows（Electron）**：本地 SQLite + 附件磁盘缓存、系统托盘驻留、全局快捷键（默认 `Alt+Shift+Space`）随时弹出速记浮窗。

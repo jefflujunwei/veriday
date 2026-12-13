@@ -2,10 +2,13 @@ package app.daybook.local;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.MediaRecorder;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Base64;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -18,7 +21,9 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -289,6 +294,57 @@ public class DayBookWidgetPlugin extends Plugin {
     public void cancelVoiceRecording(PluginCall call) {
         releaseRecorder(true);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void shareBackupFile(PluginCall call) {
+        String rawName = call.getString("filename", "veriday-backup.json");
+        String content = call.getString("content", "");
+        if (content == null || content.isEmpty()) {
+            call.reject("备份内容为空");
+            return;
+        }
+        String safeName = rawName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!safeName.endsWith(".json")) {
+            safeName = safeName + ".json";
+        }
+        try {
+            Context ctx = getContext();
+            File dir = new File(ctx.getCacheDir(), "veriday_backups");
+            if (!dir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            } else {
+                File[] old = dir.listFiles();
+                if (old != null) {
+                    for (File f : old) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+            }
+            File outFile = new File(dir, safeName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("application/json");
+            share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.putExtra(Intent.EXTRA_SUBJECT, safeName);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+            Intent chooser = Intent.createChooser(share, "保存或发送派序完整备份包");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(chooser);
+
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            res.put("path", outFile.getAbsolutePath());
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("导出备份文件失败：" + e.getMessage());
+        }
     }
 
     private void releaseRecorder(boolean deleteFile) {

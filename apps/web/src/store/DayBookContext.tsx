@@ -46,6 +46,12 @@ import {
 } from '../storage/adapter';
 import { analyzeCapture, base64ToFile } from '../ai/voiceCapture';
 import { downloadRemoteBlob, runFullSync, type SyncResult } from '../sync/syncEngine';
+import {
+  buildBackupBundleJson,
+  restoreBackupBundleJson,
+  type BackupExportResult,
+  type BackupImportResult,
+} from '../utils/backup';
 
 export type SyncUiState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -158,9 +164,12 @@ interface DayBookContextValue {
   emptyTrash: () => Promise<void>;
   restoreAllTrash: () => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  triggerSyncNow: () => Promise<SyncResult>;
+  triggerSyncNow: (options?: { forceFullPush?: boolean }) => Promise<SyncResult>;
+  triggerFullPushRescue: () => Promise<SyncResult>;
   exportBackupJson: () => string;
   importBackupJson: (jsonText: string) => Promise<void>;
+  exportBackupBundle: (options?: { includeBlobs?: boolean }) => Promise<BackupExportResult>;
+  importBackupBundle: (jsonText: string) => Promise<BackupImportResult>;
   reloadFromStorage: () => Promise<void>;
 }
 
@@ -511,55 +520,65 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [adapter, applySnapshot, reloadFromStorage]);
 
-  const triggerSyncNow = useCallback(async (): Promise<SyncResult> => {
-    if (syncingRef.current) {
-      return {
-        ok: true,
-        pushedCount: 0,
-        pulledCount: 0,
-        uploadedBlobs: 0,
-        conflictItemIds: [],
-        latestSeq: snapshotRef.current.settings.lastServerSeq,
-      };
-    }
-    const currentSnap = await adapter.loadSnapshot();
-    if (!currentSnap.settings.syncServerUrl.trim()) {
-      setSyncState('local');
-      setSyncMessage('未配置同步服务端');
-      return {
-        ok: false,
-        pushedCount: 0,
-        pulledCount: 0,
-        uploadedBlobs: 0,
-        conflictItemIds: [],
-        latestSeq: currentSnap.settings.lastServerSeq,
-        error: '未配置同步服务端',
-      };
-    }
-
-    syncingRef.current = true;
-    setSyncState('syncing');
-    setSyncMessage('正在同步...');
-    try {
-      const res = await runFullSync(adapter, currentSnap);
-      const updatedSnap = await adapter.loadSnapshot();
-      applySnapshot(updatedSnap);
-      if (res.ok) {
-        setSyncState('synced');
-        setSyncMessage(
-          res.conflictItemIds.length > 0
-            ? `已同步（${res.conflictItemIds.length} 条备注冲突已自动保留双版本）`
-            : '双端已同步',
-        );
-      } else {
-        setSyncState(navigator.onLine ? 'error' : 'offline');
-        setSyncMessage(res.error ?? '同步失败');
+  const triggerSyncNow = useCallback(
+    async (options?: { forceFullPush?: boolean }): Promise<SyncResult> => {
+      if (syncingRef.current) {
+        return {
+          ok: true,
+          pushedCount: 0,
+          pulledCount: 0,
+          uploadedBlobs: 0,
+          conflictItemIds: [],
+          latestSeq: snapshotRef.current.settings.lastServerSeq,
+        };
       }
-      return res;
-    } finally {
-      syncingRef.current = false;
-    }
-  }, [adapter, applySnapshot]);
+      const currentSnap = await adapter.loadSnapshot();
+      if (!currentSnap.settings.syncServerUrl.trim()) {
+        setSyncState('local');
+        setSyncMessage('未配置同步服务端');
+        return {
+          ok: false,
+          pushedCount: 0,
+          pulledCount: 0,
+          uploadedBlobs: 0,
+          conflictItemIds: [],
+          latestSeq: currentSnap.settings.lastServerSeq,
+          error: '未配置同步服务端',
+        };
+      }
+
+      syncingRef.current = true;
+      setSyncState('syncing');
+      setSyncMessage(options?.forceFullPush ? '正在全量推送恢复到当前宿主...' : '正在同步...');
+      try {
+        const res = await runFullSync(adapter, currentSnap, options);
+        const updatedSnap = await adapter.loadSnapshot();
+        applySnapshot(updatedSnap);
+        if (res.ok) {
+          setSyncState('synced');
+          setSyncMessage(
+            options?.forceFullPush
+              ? `全量推送完成（${res.pushedCount} 条记录，${res.uploadedBlobs} 个附件）`
+              : res.conflictItemIds.length > 0
+                ? `已同步（${res.conflictItemIds.length} 条备注冲突已自动保留双版本）`
+                : '双端已同步',
+          );
+        } else {
+          setSyncState(navigator.onLine ? 'error' : 'offline');
+          setSyncMessage(res.error ?? '同步失败');
+        }
+        return res;
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [adapter, applySnapshot],
+  );
+
+  const triggerFullPushRescue = useCallback(
+    () => triggerSyncNow({ forceFullPush: true }),
+    [triggerSyncNow],
+  );
 
   const scheduleDebouncedSync = useCallback(() => {
     if (!snapshotRef.current.settings.syncServerUrl.trim()) return;
@@ -1785,27 +1804,29 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return JSON.stringify(bundle, null, 2);
   }, []);
 
-  const importBackupJson = useCallback(
-    async (jsonText: string) => {
-      const parsed = JSON.parse(jsonText) as { version?: number; data?: Record<string, unknown> };
-      if (!parsed || !parsed.data) throw new Error('备份文件格式不正确');
-      const d = parsed.data as Record<string, unknown[]>;
-      await adapter.replaceAllData(
-        {
-          statuses: (d.statuses as Status[]) ?? DEFAULT_STATUSES,
-          areas: (d.areas as Area[]) ?? DEFAULT_AREAS,
-          projects: (d.projects as Project[]) ?? [],
-          items: (d.items as Item[]) ?? [],
-          subtasks: (d.subtasks as Subtask[]) ?? [],
-          completionLogs: (d.completionLogs as CompletionLog[]) ?? [],
-          attachments: (d.attachments as Attachment[]) ?? [],
-        },
-        true,
-      );
+  const exportBackupBundle = useCallback(
+    async (options?: { includeBlobs?: boolean }): Promise<BackupExportResult> => {
+      const snap = await adapter.loadSnapshot();
+      return buildBackupBundleJson(snap, (sha) => adapter.getBlob(sha), options);
+    },
+    [adapter],
+  );
+
+  const importBackupBundle = useCallback(
+    async (jsonText: string): Promise<BackupImportResult> => {
+      const summary = await restoreBackupBundleJson(jsonText, adapter);
       await reloadFromStorage();
       scheduleDebouncedSync();
+      return summary;
     },
     [adapter, reloadFromStorage, scheduleDebouncedSync],
+  );
+
+  const importBackupJson = useCallback(
+    async (jsonText: string) => {
+      await importBackupBundle(jsonText);
+    },
+    [importBackupBundle],
   );
 
   const activeStatuses = useMemo(
@@ -1976,8 +1997,11 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     restoreAllTrash,
     updateSettings,
     triggerSyncNow,
+    triggerFullPushRescue,
     exportBackupJson,
     importBackupJson,
+    exportBackupBundle,
+    importBackupBundle,
     reloadFromStorage,
   };
 

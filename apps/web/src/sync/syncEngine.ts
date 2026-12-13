@@ -32,10 +32,17 @@ function authHeaders(settings: AppSettings, extra?: Record<string, string>): Rec
   return headers;
 }
 
+export interface SyncOptions {
+  /** Push all local records and verify/upload all local blobs to current host (for new-PC disaster rescue) */
+  forceFullPush?: boolean;
+}
+
 export async function runFullSync(
   adapter: StorageAdapter,
   snapshot: LocalSnapshot,
+  options?: SyncOptions,
 ): Promise<SyncResult> {
+  const forceFullPush = Boolean(options?.forceFullPush);
   const baseUrl = normalizeServerUrl(snapshot.settings.syncServerUrl);
   if (!baseUrl) {
     return {
@@ -50,55 +57,66 @@ export async function runFullSync(
   }
 
   try {
-    // 1. Channel 2 (pre-push): upload any pending local attachment blobs (with HEAD dedup)
+    // 1. Channel 2 (pre-push): upload pending local attachment blobs (or ALL blobs in forceFullPush rescue mode)
     let uploadedBlobs = 0;
     const syncedAttachmentUpdates: Attachment[] = [];
+    const checkedSha = new Set<string>();
     for (const att of snapshot.attachments) {
-      if (att.deletedAt || att.uploadState === 'synced') continue;
-      const headRes = await fetch(`${baseUrl}/api/blobs/${att.sha256}`, {
-        method: 'HEAD',
-        headers: authHeaders(snapshot.settings),
-      });
-      if (headRes.status === 404) {
-        const blob = await adapter.getBlob(att.sha256);
-        if (!blob) continue;
-        const putRes = await fetch(`${baseUrl}/api/blobs/${att.sha256}`, {
-          method: 'PUT',
-          headers: authHeaders(snapshot.settings, { 'Content-Type': 'application/octet-stream' }),
-          body: blob,
+      if (att.deletedAt) continue;
+      if (!forceFullPush && att.uploadState === 'synced') continue;
+      const sha = (att.sha256 || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(sha)) continue;
+
+      if (!checkedSha.has(sha)) {
+        checkedSha.add(sha);
+        const headRes = await fetch(`${baseUrl}/api/blobs/${sha}`, {
+          method: 'HEAD',
+          headers: authHeaders(snapshot.settings),
         });
-        if (!putRes.ok) {
-          throw new Error(`附件上传失败 (${att.filename}: HTTP ${putRes.status})`);
+        if (headRes.status === 404) {
+          const blob = await adapter.getBlob(sha);
+          if (!blob) continue;
+          const putRes = await fetch(`${baseUrl}/api/blobs/${sha}`, {
+            method: 'PUT',
+            headers: authHeaders(snapshot.settings, { 'Content-Type': 'application/octet-stream' }),
+            body: blob,
+          });
+          if (!putRes.ok) {
+            throw new Error(`附件上传失败 (${att.filename}: HTTP ${putRes.status})`);
+          }
+          uploadedBlobs += 1;
+        } else if (!headRes.ok) {
+          throw new Error(`附件校验失败 (HTTP ${headRes.status})`);
         }
-        uploadedBlobs += 1;
-      } else if (!headRes.ok) {
-        throw new Error(`附件校验失败 (HTTP ${headRes.status})`);
       }
-      const updatedAtt: Attachment = { ...att, uploadState: 'synced' };
-      await adapter.saveRecord('attachments', updatedAtt, true);
-      syncedAttachmentUpdates.push(updatedAtt);
+
+      if (att.uploadState !== 'synced') {
+        const updatedAtt: Attachment = { ...att, uploadState: 'synced' };
+        await adapter.saveRecord('attachments', updatedAtt, true);
+        syncedAttachmentUpdates.push(updatedAtt);
+      }
     }
 
-    // 2. Channel 1: push dirty local records
+    // 2. Channel 1: push dirty local records (or ALL records in forceFullPush rescue mode)
     const dirtySet = new Set(snapshot.dirtyKeys);
     for (const att of syncedAttachmentUpdates) {
       dirtySet.add(`attachments:${att.id}`);
     }
 
-    const pickDirty = <T extends { id: string }>(table: SyncTableName, list: T[]): T[] =>
-      list.filter((item) => dirtySet.has(`${table}:${item.id}`));
+    const pickRecords = <T extends { id: string }>(table: SyncTableName, list: T[]): T[] =>
+      forceFullPush ? list : list.filter((item) => dirtySet.has(`${table}:${item.id}`));
 
     const attachmentMap = new Map(snapshot.attachments.map((a) => [a.id, a]));
     for (const a of syncedAttachmentUpdates) attachmentMap.set(a.id, a);
 
     const dirtyChanges: SyncChangeset = {
-      statuses: pickDirty('statuses', snapshot.statuses),
-      areas: pickDirty('areas', snapshot.areas),
-      projects: pickDirty('projects', snapshot.projects),
-      items: pickDirty('items', snapshot.items),
-      subtasks: pickDirty('subtasks', snapshot.subtasks),
-      completionLogs: pickDirty('completionLogs', snapshot.completionLogs),
-      attachments: pickDirty('attachments', Array.from(attachmentMap.values())),
+      statuses: pickRecords('statuses', snapshot.statuses),
+      areas: pickRecords('areas', snapshot.areas),
+      projects: pickRecords('projects', snapshot.projects),
+      items: pickRecords('items', snapshot.items),
+      subtasks: pickRecords('subtasks', snapshot.subtasks),
+      completionLogs: pickRecords('completionLogs', snapshot.completionLogs),
+      attachments: pickRecords('attachments', Array.from(attachmentMap.values())),
     };
 
     const dirtyCount =
@@ -132,9 +150,10 @@ export async function runFullSync(
       conflictItemIds = pushJson.conflictItemIds ?? [];
     }
 
-    // 3. Pull remote changes since lastServerSeq
+    // 3. Pull remote changes since lastServerSeq (reset to 0 when forceFullPush realigns with new host)
+    const pullSince = forceFullPush ? 0 : snapshot.settings.lastServerSeq;
     const pullRes = await fetch(
-      `${baseUrl}/api/sync/pull?since=${snapshot.settings.lastServerSeq}`,
+      `${baseUrl}/api/sync/pull?since=${pullSince}`,
       {
         method: 'GET',
         headers: authHeaders(snapshot.settings),

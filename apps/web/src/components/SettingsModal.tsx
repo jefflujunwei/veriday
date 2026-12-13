@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   Cloud,
   Download,
+  FolderOpen,
+  HardDrive,
   Palette,
   Plus,
   RefreshCw,
   Send,
+  ShieldCheck,
   Sparkles,
   Tag as TagIcon,
   Trash2,
@@ -35,6 +39,8 @@ import {
   saveServerWebhookSettings,
   triggerServerWebhookTest,
 } from '../sync/syncEngine';
+import type { DesktopAutoBackupConfig } from '../storage/adapter';
+import { formatBytes } from '../utils/backup';
 
 interface SettingsModalProps {
   open: boolean;
@@ -53,14 +59,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     syncMessage,
     updateSettings,
     triggerSyncNow,
+    triggerFullPushRescue,
     upsertStatus,
     deleteStatus,
     upsertArea,
     deleteArea,
     getAreaCardSurface,
     showToast,
-    exportBackupJson,
-    importBackupJson,
+    exportBackupBundle,
+    importBackupBundle,
+    reloadFromStorage,
   } = useDayBook();
 
   const [tab, setTab] = useState<'sync' | 'ai' | 'taxonomy' | 'appearance'>('sync');
@@ -91,6 +99,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const [newStatusGroup, setNewStatusGroup] = useState<StatusGroup>('active');
   const [newStatusColor, setNewStatusColor] = useState<string>('#0E8B67');
   const [backupNotice, setBackupNotice] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [rescueBusy, setRescueBusy] = useState(false);
+  const [dataDirPath, setDataDirPath] = useState('');
+  const [autoBackup, setAutoBackup] = useState<DesktopAutoBackupConfig | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -107,6 +119,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     setAiAsrModel(settings.aiAsrModel ?? '');
     setAiTestMsg('');
 
+    if (adapterKind === 'electron') {
+      void window.daybookDesktop?.getDataDir?.().then((dir) => setDataDirPath(dir || ''));
+      void window.daybookDesktop?.getAutoBackupConfig?.().then((cfg) => setAutoBackup(cfg));
+    }
+
     if (settings.syncServerUrl.trim()) {
       fetchServerWebhookSettings(settings)
         .then((res) => {
@@ -120,11 +137,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   if (!open) return null;
 
   const saveSyncConfig = async () => {
+    const trimmedUrl = serverUrl.trim();
+    const trimmedToken = authToken.trim();
+    const hostChanged =
+      trimmedUrl !== settings.syncServerUrl.trim() ||
+      trimmedToken !== settings.syncAuthToken.trim();
     const next = {
       ...settings,
-      syncServerUrl: serverUrl.trim(),
-      syncAuthToken: authToken.trim(),
+      syncServerUrl: trimmedUrl,
+      syncAuthToken: trimmedToken,
       deviceName: deviceName.trim() || '我的设备',
+      ...(hostChanged ? { lastServerSeq: 0 } : {}),
     };
     await updateSettings(next);
     const res = await triggerSyncNow();
@@ -135,6 +158,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           setWebhookStatus('已连接服务端并加载推送配置');
         })
         .catch(() => {});
+    }
+  };
+
+  const handleFullPushRescue = async () => {
+    const trimmedUrl = serverUrl.trim();
+    const trimmedToken = authToken.trim();
+    if (!trimmedUrl) {
+      showToast('请先配对或填写同步宿主地址');
+      return;
+    }
+    setRescueBusy(true);
+    try {
+      const hostChanged =
+        trimmedUrl !== settings.syncServerUrl.trim() ||
+        trimmedToken !== settings.syncAuthToken.trim();
+      if (hostChanged) {
+        await updateSettings({
+          ...settings,
+          syncServerUrl: trimmedUrl,
+          syncAuthToken: trimmedToken,
+          deviceName: deviceName.trim() || '我的设备',
+          lastServerSeq: 0,
+        });
+      }
+      const res = await triggerFullPushRescue();
+      if (res.ok) {
+        showToast(
+          `✓ 全量救回完成：已推送 ${res.pushedCount} 条记录、补传 ${res.uploadedBlobs} 个图片/语音附件`,
+        );
+      } else {
+        showToast(`全量推送失败：${res.error ?? '请确认已连接同一网络'}`);
+      }
+    } finally {
+      setRescueBusy(false);
     }
   };
 
@@ -174,25 +231,133 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     }
   };
 
-  const handleExport = () => {
-    const json = exportBackupJson();
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `veriday-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupNotice('已导出完整本地 JSON 备份');
+  const handleExport = async (includeBlobs: boolean) => {
+    setBackupBusy(true);
+    setBackupNotice(includeBlobs ? '正在打包任务、图片与语音附件...' : '正在导出轻量文字备份...');
+    try {
+      if (adapterKind === 'electron' && window.daybookDesktop?.exportBackupDialog) {
+        const res = await window.daybookDesktop.exportBackupDialog(includeBlobs);
+        if (res.canceled) {
+          setBackupNotice('');
+          return;
+        }
+        if (!res.ok) {
+          setBackupNotice(`导出失败：${res.error ?? '未知错误'}`);
+          return;
+        }
+        const missTip =
+          res.missingBlobCount && res.missingBlobCount > 0
+            ? `（另有 ${res.missingBlobCount} 个附件未缓存在本机）`
+            : '';
+        const msg = includeBlobs
+          ? `✓ 已导出完整备份包（${formatBytes(res.bytes ?? 0)}，含 ${res.blobCount ?? 0} 个附件）${missTip}`
+          : `✓ 已导出轻量文字 JSON 备份（${formatBytes(res.bytes ?? 0)}）`;
+        setBackupNotice(msg);
+        showToast(msg);
+        return;
+      }
+
+      const exported = await exportBackupBundle({ includeBlobs });
+      const nativeShare = window.Capacitor?.Plugins?.DayBookWidget?.shareBackupFile;
+      if (adapterKind === 'capacitor' && nativeShare) {
+        await nativeShare({ filename: exported.filename, content: exported.json });
+      } else {
+        const blob = new Blob([exported.json], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = exported.filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      const missTip =
+        exported.missingBlobCount > 0
+          ? `（另有 ${exported.missingBlobCount} 个附件尚未同步到本机）`
+          : '';
+      const msg = includeBlobs
+        ? `✓ 已导出完整备份包（${formatBytes(exported.totalBytes)}，含 ${exported.blobCount} 个附件）${missTip}`
+        : `✓ 已导出轻量文字 JSON 备份（${formatBytes(exported.totalBytes)}）`;
+      setBackupNotice(msg);
+      showToast(msg);
+    } catch (err) {
+      setBackupNotice(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleDesktopImport = async () => {
+    if (!window.daybookDesktop?.importBackupDialog) {
+      importRef.current?.click();
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const res = await window.daybookDesktop.importBackupDialog();
+      if (res.canceled) return;
+      if (!res.ok) {
+        setBackupNotice(`导入失败：${res.error ?? '备份文件格式不正确'}`);
+        return;
+      }
+      await reloadFromStorage();
+      const msg = `✓ 备份恢复成功！已恢复 ${res.itemCount ?? 0} 条任务、${res.projectCount ?? 0} 个项目、${res.blobCount ?? 0} 个图片/语音附件`;
+      setBackupNotice(msg);
+      showToast(msg);
+    } catch (err) {
+      setBackupNotice(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const handleImport = async (file: File) => {
+    setBackupBusy(true);
+    setBackupNotice('正在恢复备份与附件...');
     try {
       const text = await file.text();
-      await importBackupJson(text);
-      setBackupNotice('备份恢复成功！');
+      const res = await importBackupBundle(text);
+      const msg = `✓ 备份恢复成功！已恢复 ${res.itemCount} 条任务、${res.projectCount} 个项目、${res.blobCount} 个图片/语音附件`;
+      setBackupNotice(msg);
+      showToast(msg);
     } catch (err) {
       setBackupNotice(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleUpdateAutoBackup = async (patch: Partial<DesktopAutoBackupConfig>) => {
+    if (!window.daybookDesktop?.updateAutoBackupConfig) return;
+    const updated = await window.daybookDesktop.updateAutoBackupConfig(patch);
+    setAutoBackup(updated);
+  };
+
+  const handlePickAutoBackupDir = async () => {
+    if (!window.daybookDesktop?.pickBackupDir) return;
+    const picked = await window.daybookDesktop.pickBackupDir();
+    if (picked.canceled || !picked.dirPath) return;
+    await handleUpdateAutoBackup({ dirPath: picked.dirPath, enabled: true });
+    showToast('✓ 已设置自动备份目录并开启定时备份');
+  };
+
+  const handleRunAutoBackupNow = async () => {
+    if (!window.daybookDesktop?.runAutoBackupNow) return;
+    setBackupBusy(true);
+    try {
+      const { result, config } = await window.daybookDesktop.runAutoBackupNow();
+      setAutoBackup(config);
+      if (result.ok) {
+        const pruneTip =
+          result.prunedCount && result.prunedCount > 0 ? `，清理 ${result.prunedCount} 份旧档` : '';
+        const msg = `✓ 自动备份完成（${formatBytes(result.bytes ?? 0)}，含 ${result.blobCount ?? 0} 个附件${pruneTip}）`;
+        setBackupNotice(msg);
+        showToast(msg);
+      } else {
+        setBackupNotice(`自动备份失败：${result.error ?? '请检查目录权限'}`);
+      }
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -311,22 +476,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     </label>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void saveSyncConfig()}
-                    disabled={syncState === 'syncing'}
+                    disabled={syncState === 'syncing' || rescueBusy}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
                     保存并立即同步
                   </button>
+                  {serverUrl.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleFullPushRescue()}
+                      disabled={syncState === 'syncing' || rescueBusy}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent-soft)]/50 px-3.5 py-2 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      title="将本机全部任务、项目与图片/语音附件强制完整推送到当前同步宿主"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {rescueBusy ? '正在全量推送...' : '全量推送本机数据到当前宿主'}
+                    </button>
+                  )}
                   {settings.lastSyncedAt && (
                     <span className="text-xs text-[var(--ink-muted)]">
                       上次同步：{new Date(settings.lastSyncedAt).toLocaleString()} (seq #{settings.lastServerSeq})
                     </span>
                   )}
                 </div>
+                {serverUrl.trim() && (
+                  <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
+                    <b>换新电脑灾备提示：</b>若旧电脑损坏、仅剩手机保存了历史数据，可在新电脑开启局域网同步主机并扫码配对后，点击「全量推送本机数据到当前宿主」，一键将全部历史任务、项目与图片/语音附件无损推回新电脑。
+                  </p>
+                )}
               </section>
 
               <hr className="border-[var(--border-warm)]" />
@@ -1063,27 +1245,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
               <hr className="border-[var(--border-warm)]" />
 
-              <section className="space-y-2.5">
-                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">数据自主与本地备份</h3>
+              <section className="space-y-3.5">
+                <div>
+                  <h3 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink-primary)]">
+                    <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
+                    数据自主、完整备份与换机迁移
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                    单文件完整备份包内嵌全部任务、Markdown 详情、领域/项目与截图/语音原文件，跨 Windows / macOS / Android 通用恢复。
+                  </p>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <button
                     type="button"
-                    onClick={handleExport}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+                    disabled={backupBusy}
+                    onClick={() => void handleExport(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
-                    <Download className="h-3.5 w-3.5" /> 导出完整 JSON 备份
+                    <Download className="h-3.5 w-3.5" /> 导出完整备份包（含图片与语音）
                   </button>
                   <button
                     type="button"
-                    onClick={() => importRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+                    disabled={backupBusy}
+                    onClick={() => void handleExport(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-subtle)] px-3 py-2 font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   >
-                    <Upload className="h-3.5 w-3.5" /> 从 JSON 恢复
+                    仅文字 JSON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() =>
+                      adapterKind === 'electron'
+                        ? void handleDesktopImport()
+                        : importRef.current?.click()
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 py-2 font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> 从备份文件恢复
                   </button>
                   <input
                     ref={importRef}
                     type="file"
-                    accept="application/json"
+                    accept=".json,application/json,text/plain"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1092,7 +1297,155 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     }}
                   />
                 </div>
-                {backupNotice && <p className="text-xs text-[var(--sage)]">{backupNotice}</p>}
+
+                {backupNotice && (
+                  <p className="rounded-xl bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--sage)]">
+                    {backupNotice}
+                  </p>
+                )}
+
+                {adapterKind === 'electron' && autoBackup && (
+                  <div className="rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/25 p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent)] text-white">
+                          <HardDrive className="h-3.5 w-3.5" />
+                        </span>
+                        <div>
+                          <div className="font-semibold text-[var(--ink-primary)]">
+                            自动定期备份到同步盘（防电脑损坏）
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-muted)]">
+                            推荐选在 OneDrive、iCloud Drive、坚果云或群晖 Drive 同步目录内，自动按份保留不爆盘
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!autoBackup.enabled && !autoBackup.dirPath) {
+                            void handlePickAutoBackupDir();
+                          } else {
+                            void handleUpdateAutoBackup({ enabled: !autoBackup.enabled });
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold transition ${
+                          autoBackup.enabled
+                            ? 'bg-[var(--sage-soft)] text-[var(--sage)]'
+                            : 'bg-[var(--bg-card)] text-[var(--ink-secondary)] border border-[var(--border-warm)]'
+                        }`}
+                      >
+                        {autoBackup.enabled && <Check className="h-3.5 w-3.5" />}
+                        {autoBackup.enabled ? '已开启自动备份' : '开启自动备份'}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex-1 min-w-[200px] truncate rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[11px] text-[var(--ink-secondary)]">
+                        {autoBackup.dirPath || '尚未选择备份目录'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handlePickAutoBackupDir()}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[var(--bg-card)] border border-[var(--border-warm)] px-3 py-1.5 font-medium text-[var(--ink-primary)] hover:border-[var(--accent)]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" /> 选择目录
+                      </button>
+                      {autoBackup.dirPath && (
+                        <button
+                          type="button"
+                          onClick={() => void window.daybookDesktop?.openFolder?.(autoBackup.dirPath)}
+                          className="rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                        >
+                          打开
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="text-[var(--ink-muted)]">备份频率</span>
+                        <select
+                          value={autoBackup.intervalHours}
+                          onChange={(e) =>
+                            void handleUpdateAutoBackup({ intervalHours: Number(e.target.value) })
+                          }
+                          className="rounded-lg border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                        >
+                          <option value={6}>每 6 小时</option>
+                          <option value={12}>每 12 小时</option>
+                          <option value={24}>每 24 小时（推荐）</option>
+                          <option value={72}>每 3 天</option>
+                        </select>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="text-[var(--ink-muted)]">滚动保留</span>
+                        <select
+                          value={autoBackup.keepCount}
+                          onChange={(e) =>
+                            void handleUpdateAutoBackup({ keepCount: Number(e.target.value) })
+                          }
+                          className="rounded-lg border border-[var(--border-warm)] bg-[var(--bg-card)] px-2 py-1 text-[var(--ink-primary)]"
+                        >
+                          <option value={3}>最近 3 份</option>
+                          <option value={7}>最近 7 份（推荐）</option>
+                          <option value={14}>最近 14 份</option>
+                          <option value={30}>最近 30 份</option>
+                        </select>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoBackup.includeBlobs}
+                          onChange={(e) =>
+                            void handleUpdateAutoBackup({ includeBlobs: e.target.checked })
+                          }
+                          className="accent-[var(--accent)]"
+                        />
+                        <span className="text-[var(--ink-secondary)]">包含图片与语音</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-warm)]/60">
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        {autoBackup.lastError ? (
+                          <span className="text-[var(--rose)]">上次失败：{autoBackup.lastError}</span>
+                        ) : autoBackup.lastBackupAt ? (
+                          <span>
+                            上次备份：{new Date(autoBackup.lastBackupAt).toLocaleString()} ·{' '}
+                            {formatBytes(autoBackup.lastBackupBytes)}（含 {autoBackup.lastBlobCount} 个附件）
+                          </span>
+                        ) : (
+                          <span>尚未执行过自动备份</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={backupBusy || !autoBackup.dirPath}
+                        onClick={() => void handleRunAutoBackupNow()}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${backupBusy ? 'animate-spin' : ''}`} />
+                        立即备份一份
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {adapterKind === 'electron' && dataDirPath && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-[11px]">
+                    <div className="min-w-0 flex-1 truncate text-[var(--ink-muted)]">
+                      本地数据库目录：<span className="font-mono text-[var(--ink-secondary)]">{dataDirPath}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void window.daybookDesktop?.openDataDir?.()}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1 font-medium text-[var(--ink-primary)] hover:text-[var(--accent)]"
+                    >
+                      <FolderOpen className="h-3 w-3" /> 打开数据目录
+                    </button>
+                  </div>
+                )}
               </section>
             </div>
           )}

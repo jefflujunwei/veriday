@@ -260,10 +260,18 @@ export interface SyncPullResponse {
   serverTime: string;
 }
 
+export interface BackupBlobEntry {
+  mimeType: string;
+  size: number;
+  base64: string;
+}
+
 export interface BackupBundle {
-  version: 2;
+  version: 2 | 3;
   exportedAt: string;
+  appVersion?: string;
   data: SyncChangeset;
+  blobs?: Record<string, BackupBlobEntry>;
 }
 
 export interface DigestEntry {

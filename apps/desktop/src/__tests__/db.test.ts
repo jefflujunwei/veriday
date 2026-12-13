@@ -8,6 +8,12 @@ import { DesktopLanSyncHost } from '../lanSyncHost';
 
 const dirs: string[] = [];
 
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'daybook-desktop-test-'));
+  dirs.push(dir);
+  return dir;
+}
+
 afterEach(() => {
   while (dirs.length > 0) {
     fs.rmSync(dirs.pop()!, { recursive: true, force: true });
@@ -183,6 +189,96 @@ describe('DesktopLocalStore (Windows native SQLite + blob cache)', () => {
     } finally {
       await host.stop();
       store.close();
+    }
+  });
+
+  it('runs v3 full backup with blobs, prunes old auto-backups, and restores into a fresh desktop store', () => {
+    const srcDir = makeTempDir();
+    const backupDir = makeTempDir();
+    const dstDir = makeTempDir();
+    const src = new DesktopLocalStore(srcDir);
+    const dst = new DesktopLocalStore(dstDir);
+    try {
+      const voiceBytes = new Uint8Array([0, 1, 2, 3, 250, 251, 252, 253]);
+      const sha = crypto.createHash('sha256').update(voiceBytes).digest('hex');
+      src.putBlob(sha, voiceBytes);
+      src.saveRecord(
+        'items',
+        {
+          id: 'item_backup_1',
+          title: '含语音与截图的重要事项',
+          notesMd: '测试完整备份恢复',
+          statusId: 'status_todo',
+          priority: 'high',
+          assignee: null,
+          areaId: 'area_work',
+          projectId: null,
+          startDate: null,
+          dueDate: '2026-12-20',
+          recurrence: null,
+          nextOccurrenceDate: null,
+          completedAt: null,
+          createdAt: '2026-12-13T03:00:00.000Z',
+          updatedAt: '2026-12-13T03:00:00.000Z',
+          archivedAt: null,
+          deletedAt: null,
+        },
+        true,
+      );
+      src.saveRecord(
+        'attachments',
+        {
+          id: 'att_backup_1',
+          itemId: 'item_backup_1',
+          filename: 'voice-note.m4a',
+          mimeType: 'audio/mp4',
+          size: voiceBytes.byteLength,
+          sha256: sha,
+          uploadState: 'synced',
+          createdAt: '2026-12-13T03:00:00.000Z',
+          updatedAt: '2026-12-13T03:00:00.000Z',
+          deletedAt: null,
+        },
+        true,
+      );
+
+      // Seed 3 older auto-backup files so pruning with keepCount=2 keeps only newest 2
+      fs.writeFileSync(path.join(backupDir, 'veriday-backup-20260101-010000-full.json'), '{}');
+      fs.writeFileSync(path.join(backupDir, 'veriday-backup-20260102-010000-full.json'), '{}');
+      fs.writeFileSync(path.join(backupDir, 'veriday-backup-20260103-010000-full.json'), '{}');
+
+      src.saveAutoBackupConfig({
+        enabled: true,
+        dirPath: backupDir,
+        intervalHours: 24,
+        keepCount: 2,
+        includeBlobs: true,
+      });
+
+      const res = src.runAutoBackup('0.5.2');
+      expect(res.ok).toBe(true);
+      expect(res.blobCount).toBe(1);
+      expect(res.prunedCount).toBe(2);
+
+      const remaining = fs
+        .readdirSync(backupDir)
+        .filter((f) => f.startsWith('veriday-backup-'));
+      expect(remaining.length).toBe(2);
+
+      // Restore that single backup file into a brand-new desktop store
+      const restored = dst.importBackupFromFile(res.filePath);
+      expect(restored.version).toBe(3);
+      expect(restored.itemCount).toBe(1);
+      expect(restored.blobCount).toBe(1);
+
+      const dstSnap = dst.loadSnapshot() as { items: Array<{ id: string; title: string }> };
+      expect(dstSnap.items.find((i) => i.id === 'item_backup_1')?.title).toBe('含语音与截图的重要事项');
+      const restoredBlob = dst.getBlob(sha);
+      expect(restoredBlob).not.toBeNull();
+      expect(Array.from(restoredBlob!)).toEqual(Array.from(voiceBytes));
+    } finally {
+      src.close();
+      dst.close();
     }
   });
 });
