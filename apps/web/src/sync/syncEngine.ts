@@ -28,7 +28,7 @@ function authHeaders(settings: AppSettings, extra?: Record<string, string>): Rec
   if (settings.syncAuthToken.trim()) {
     headers.Authorization = `Bearer ${settings.syncAuthToken.trim()}`;
   }
-  headers['X-Device-Id'] = settings.deviceName || 'daybook-client';
+  headers['X-Device-Id'] = encodeURIComponent(settings.deviceName || 'daybook-client');
   return headers;
 }
 

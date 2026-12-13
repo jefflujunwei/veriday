@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -11,13 +12,16 @@ import {
   screen,
 } from 'electron';
 import { DesktopLocalStore } from './db';
+import { DesktopLanSyncHost } from './lanSyncHost';
 import { buildVeridayIconPng } from './trayIcon';
 
 let mainWindow: BrowserWindow | null = null;
 let quickAddWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let store: DesktopLocalStore | null = null;
+let lanSyncHost: DesktopLanSyncHost | null = null;
 let isQuitting = false;
+let quickAddKeepOpen = false;
 let currentShortcut = 'Alt+Shift+Space';
 
 function resolveWebEntry(): { devUrl?: string; indexPath?: string } {
@@ -90,8 +94,8 @@ function toggleQuickAddWindow(): void {
   const cursorPoint = screen.getCursorScreenPoint();
   const display = screen.getDisplayNearestPoint(cursorPoint);
   const { x, y, width, height } = display.workArea;
-  const popupW = 580;
-  const popupH = 220;
+  const popupW = 620;
+  const popupH = 290;
 
   if (!quickAddWindow || quickAddWindow.isDestroyed()) {
     quickAddWindow = new BrowserWindow({
@@ -110,6 +114,7 @@ function toggleQuickAddWindow(): void {
     });
     loadRoute(quickAddWindow, '#/quick-add');
     quickAddWindow.on('blur', () => {
+      if (quickAddKeepOpen) return;
       if (quickAddWindow && !quickAddWindow.isDestroyed()) {
         quickAddWindow.hide();
       }
@@ -146,9 +151,14 @@ function registerQuickShortcut(accelerator: string): { ok: boolean; error?: stri
 
 function rebuildTrayMenu(): void {
   if (!tray) return;
+  const lanStatus = lanSyncHost?.getStatus();
+  const lanLabel = lanStatus?.running
+    ? `局域网同步主机：运行中 (:${lanStatus.port})`
+    : '局域网同步主机：未开启';
   const menu = Menu.buildFromTemplate([
     { label: '打开 派序 veriday', click: () => showMainWindow() },
     { label: `快速速记 (${currentShortcut})`, click: () => toggleQuickAddWindow() },
+    { label: lanLabel, enabled: false },
     { type: 'separator' },
     {
       label: '退出程序',
@@ -220,8 +230,37 @@ function setupIpc(): void {
   ipcMain.handle('daybook:updateShortcut', (_e, shortcut: string) =>
     registerQuickShortcut(shortcut),
   );
+  ipcMain.handle('daybook:getLanSyncStatus', () => lanSyncHost!.getStatus());
+  ipcMain.handle(
+    'daybook:configureLanSync',
+    async (
+      _e,
+      opts: { enabled: boolean; port?: number; regenerateSecret?: boolean },
+    ) => {
+      const nextSecret = opts.regenerateSecret
+        ? crypto.randomBytes(12).toString('hex')
+        : undefined;
+      const saved = store!.saveLanHostConfig({
+        enabled: opts.enabled,
+        port: opts.port,
+        secret: nextSecret,
+      });
+      if (saved.enabled) {
+        const st = await lanSyncHost!.start(saved.port, saved.secret);
+        rebuildTrayMenu();
+        return st;
+      }
+      await lanSyncHost!.stop();
+      rebuildTrayMenu();
+      return lanSyncHost!.getStatus();
+    },
+  );
 
+  ipcMain.on('daybook:setQuickAddKeepOpen', (_e, keepOpen: boolean) => {
+    quickAddKeepOpen = Boolean(keepOpen);
+  });
   ipcMain.on('daybook:closeQuickAdd', () => {
+    quickAddKeepOpen = false;
     if (quickAddWindow && !quickAddWindow.isDestroyed()) {
       quickAddWindow.hide();
     }
@@ -241,11 +280,26 @@ if (!gotLock) {
     showMainWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     store = new DesktopLocalStore(app.getPath('userData'));
+    lanSyncHost = new DesktopLanSyncHost(
+      store,
+      () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('daybook:external-change');
+        }
+      },
+      app.getVersion(),
+    );
     setupIpc();
     mainWindow = createMainWindow();
     setupTray();
+
+    const lanCfg = store.getLanHostConfig();
+    if (lanCfg.enabled) {
+      await lanSyncHost.start(lanCfg.port, lanCfg.secret);
+      rebuildTrayMenu();
+    }
 
     const savedSettings = store.getSettings();
     const shortcut =
@@ -258,6 +312,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     globalShortcut.unregisterAll();
+    void lanSyncHost?.stop();
     store?.close();
   });
 

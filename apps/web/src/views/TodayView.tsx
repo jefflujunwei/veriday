@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Inbox,
-  Mic,
   Repeat,
   Sparkles,
   Sun,
@@ -44,7 +43,6 @@ export const TodayView: React.FC = () => {
     activeProjects,
     completionLogs,
     postponeItemsBatchToTomorrow,
-    openVoiceCapture,
   } = useDayBook();
   const [showDone, setShowDone] = useState(true);
   const [showUpcoming, setShowUpcoming] = useState(true);
@@ -225,23 +223,11 @@ export const TodayView: React.FC = () => {
         )}
       </header>
 
-      {/* Quick Voice AI + Text capture bar */}
-      <div className="space-y-2">
-        <div className="flex items-stretch gap-2">
-          <div className="flex-1 min-w-0">
-            <QuickAddBar defaultDate={today} placeholder="记一件今天要做的事，或点右侧直接语音速记..." />
-          </div>
-          <button
-            type="button"
-            onClick={() => openVoiceCapture(true)}
-            title="一键语音录入 · AI 自动归类（收件箱 / 当天 / 周期）"
-            className="hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-[var(--accent)] px-4 text-xs font-bold text-white shadow-xs hover:bg-[var(--accent-hover)] active:scale-[0.98] transition"
-          >
-            <Mic className="h-4 w-4" />
-            <span>语音速记</span>
-          </button>
-        </div>
-      </div>
+      {/* Quick Voice AI + Smart Natural-Language Capture Bar */}
+      <QuickAddBar
+        defaultDate={today}
+        placeholder="记一件今天要做的事（支持自然语言如「明天找张三确认合同 很急」「每月第1个工作日核对月薪」）..."
+      />
 
       {/* Overdue section */}
       {overdueItems.length > 0 && (

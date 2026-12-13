@@ -121,6 +121,25 @@ export interface StorageAdapter {
   consumeNativeLaunchAction?(): Promise<NativeLaunchAction | null>;
 }
 
+export interface LanAddressCandidate {
+  ip: string;
+  iface: string;
+  label: string;
+  url: string;
+  priority: number;
+}
+
+export interface DesktopLanSyncStatus {
+  running: boolean;
+  enabled: boolean;
+  port: number;
+  secret: string;
+  addresses: LanAddressCandidate[];
+  primaryUrl: string;
+  deviceName: string;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   loadSnapshot: () => Promise<LocalSnapshot>;
@@ -134,6 +153,13 @@ export interface DesktopBridge {
   getBlob: (sha256: string) => Promise<Uint8Array | null>;
   hasBlob: (sha256: string) => Promise<boolean>;
   updateShortcut: (shortcut: string) => Promise<{ ok: boolean; error?: string }>;
+  getLanSyncStatus?: () => Promise<DesktopLanSyncStatus>;
+  configureLanSync?: (opts: {
+    enabled: boolean;
+    port?: number;
+    regenerateSecret?: boolean;
+  }) => Promise<DesktopLanSyncStatus>;
+  setQuickAddKeepOpen?: (keepOpen: boolean) => void;
   closeQuickAdd?: () => void;
   notifyQuickAddSaved?: () => void;
   onExternalChange?: (cb: () => void) => () => void;

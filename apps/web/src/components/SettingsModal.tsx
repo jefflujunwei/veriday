@@ -28,6 +28,7 @@ import {
 } from '@daybook/core';
 import { analyzeCapture } from '../ai/voiceCapture';
 import { AreaColorPalette } from './AreaColorPalette';
+import { LanSyncPairPanel } from './LanSyncPairPanel';
 import { useDayBook } from '../store/DayBookContext';
 import {
   fetchServerWebhookSettings,
@@ -248,6 +249,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {tab === 'sync' && (
             <>
+              <LanSyncPairPanel
+                adapterKind={adapterKind}
+                showToast={(msg) => showToast(msg)}
+                onApplyPairing={async (pairedUrl, pairedToken, hostName) => {
+                  setServerUrl(pairedUrl);
+                  setAuthToken(pairedToken);
+                  const next = {
+                    ...settings,
+                    syncServerUrl: pairedUrl,
+                    syncAuthToken: pairedToken,
+                    lastServerSeq: 0,
+                  };
+                  await updateSettings(next);
+                  const res = await triggerSyncNow();
+                  if (res.ok) {
+                    showToast(`✓ 已与 ${hostName ?? pairedUrl} 同步成功！`);
+                  } else {
+                    showToast(`配对信息已保存，首次同步未连上：${res.error ?? '请确认与电脑在同一网络'}`);
+                  }
+                }}
+              />
+
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-[var(--ink-primary)]">私有同步服务端（双通道增量 + 附件）</h3>
