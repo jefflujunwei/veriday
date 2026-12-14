@@ -57,6 +57,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     activeProjects,
     syncState,
     syncMessage,
+    sameOriginServer,
     updateSettings,
     triggerSyncNow,
     triggerFullPushRescue,
@@ -107,7 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
   useEffect(() => {
     if (!open) return;
-    setServerUrl(settings.syncServerUrl);
+    setServerUrl(settings.syncServerUrl || sameOriginServer?.origin || '');
     setAuthToken(settings.syncAuthToken);
     setDeviceName(settings.deviceName);
     setShortcut(settings.quickAddShortcut);

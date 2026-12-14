@@ -37,6 +37,107 @@ export interface SyncOptions {
   forceFullPush?: boolean;
 }
 
+export interface SameOriginHealthInfo {
+  origin: string;
+  version?: string;
+  latestSeq?: number;
+  aiAvailable?: boolean;
+}
+
+/**
+ * Probes whether the current HTTP(S) web origin also serves the DayBook sync API at /api/health.
+ * Allows self-hosted VPS web deployments (e.g. https://veriday.daoyaotu.cn) to guide users
+ * into 1-click cloud sync instead of accidentally staying in browser-only local storage.
+ */
+export async function probeSameOriginSyncServer(): Promise<SameOriginHealthInfo | null> {
+  if (typeof window === 'undefined') return null;
+  const proto = window.location?.protocol;
+  if (proto !== 'http:' && proto !== 'https:') return null;
+  const origin = window.location.origin;
+  if (!origin || origin === 'null') return null;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), 3000) : null;
+  try {
+    const res = await fetch(`${origin}/api/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      ok?: boolean;
+      service?: string;
+      version?: string;
+      latestSeq?: number;
+      aiAvailable?: boolean;
+    };
+    if (!json || json.ok !== true || json.service !== 'daybook-server') return null;
+    return {
+      origin,
+      version: json.version,
+      latestSeq: typeof json.latestSeq === 'number' ? json.latestSeq : undefined,
+      aiAvailable: Boolean(json.aiAvailable),
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Best-effort keepalive push when the browser tab is hidden or closed before the
+ * 1.5s debounced sync timer fires, ensuring recent edits reach the VPS immediately.
+ */
+export function flushDirtyPushKeepalive(snapshot: LocalSnapshot): boolean {
+  const baseUrl = normalizeServerUrl(snapshot.settings.syncServerUrl);
+  if (!baseUrl || snapshot.dirtyKeys.length === 0) return false;
+
+  const dirtySet = new Set(snapshot.dirtyKeys);
+  const pickDirty = <T extends { id: string }>(table: SyncTableName, list: T[]): T[] =>
+    list.filter((item) => dirtySet.has(`${table}:${item.id}`));
+
+  const changes: SyncChangeset = {
+    statuses: pickDirty('statuses', snapshot.statuses),
+    areas: pickDirty('areas', snapshot.areas),
+    projects: pickDirty('projects', snapshot.projects),
+    items: pickDirty('items', snapshot.items),
+    subtasks: pickDirty('subtasks', snapshot.subtasks),
+    completionLogs: pickDirty('completionLogs', snapshot.completionLogs),
+    attachments: pickDirty('attachments', snapshot.attachments),
+  };
+
+  const dirtyCount =
+    changes.statuses.length +
+    changes.areas.length +
+    changes.projects.length +
+    changes.items.length +
+    changes.subtasks.length +
+    changes.completionLogs.length +
+    changes.attachments.length;
+  if (dirtyCount === 0) return false;
+
+  const body = JSON.stringify({
+    deviceId: snapshot.settings.deviceName || 'daybook-client',
+    changes,
+  });
+  // Browser fetch keepalive has a ~64 KB body limit
+  if (new TextEncoder().encode(body).byteLength > 60_000) return false;
+
+  try {
+    void fetch(`${baseUrl}/api/sync/push`, {
+      method: 'POST',
+      headers: authHeaders(snapshot.settings, { 'Content-Type': 'application/json' }),
+      body,
+      keepalive: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function runFullSync(
   adapter: StorageAdapter,
   snapshot: LocalSnapshot,

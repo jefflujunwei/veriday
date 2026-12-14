@@ -57,6 +57,9 @@ function formatBytes(bytes: number): string {
 export const ItemDetailDrawer: React.FC = () => {
   const {
     today,
+    settings,
+    syncState,
+    saveStatus,
     selectedItemId,
     selectedOccurrenceDate,
     isDraftOpen,
@@ -303,10 +306,24 @@ export const ItemDetailDrawer: React.FC = () => {
             >
               <ChevronsRight className="h-4 w-4" />
             </button>
-            <span className="text-xs text-[var(--ink-muted)]">
-              {isDraftOpen && !item.title.trim()
-                ? '输入即自动保存 · 返回主界面自动丢弃空白'
-                : '实时自动保存 · 点主界面自动收起'}
+            <span
+              className={`text-xs ${
+                saveStatus === 'error'
+                  ? 'font-medium text-[var(--rose)]'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              {saveStatus === 'error'
+                ? '本地保存失败，请检查浏览器存储权限'
+                : saveStatus === 'saving'
+                  ? '正在保存...'
+                  : syncState === 'syncing'
+                    ? '已存本地 · 正在同步云端...'
+                    : isDraftOpen && !item.title.trim()
+                      ? '输入即自动保存 · 返回主界面自动丢弃空白'
+                      : settings.syncServerUrl.trim() && syncState === 'synced'
+                        ? '✓ 已自动保存并同步云端'
+                        : '✓ 已自动保存至本机 · 点主界面自动收起'}
             </span>
           </div>
 

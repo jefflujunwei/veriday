@@ -5,6 +5,19 @@
 
 ---
 
+## [0.5.4] - 2026-12-14
+
+### Web 持久化加固 + 自建 VPS 自动探测云同步与关页落盘
+- **Web 端 `IndexedDB` 事务与并发写彻底加固**：
+  - 重构 `IndexedDBStorageAdapter`（`saveRecord` / `deleteRecordHard` / `saveRemoteBatch`），消除在打开的 `IDBTransaction` 中嵌套 `await` 引发 `TransactionInactiveError` 静默漏存的隐患；云同步拉取期间自动保护尚未上传的本地新改动不被覆盖；初始化时主动请求浏览器持久存储权限（`navigator.storage.persist()`）。
+  - `DayBookContext` 改为同步更新 `snapshotRef` 并捕获所有存储异常弹窗提醒，消除连续快速输入/拖拽时的状态覆盖竞态；任务详情抽屉顶部实时显示「正在保存 / 已自动保存至本机 / 已自动保存并同步云端 / 保存失败」。
+- **自建 VPS 同源云同步一键引导 + 关页 `keepalive` 即时落盘**：
+  - 浏览器访问自建 VPS 站点（如 `https://veriday.daoyaotu.cn`）时，自动探测同源 `/api/health`：若检测到后端同步服务已运行但当前尚未配置令牌，顶部弹出醒目横幅引导一键输入 `AUTH_SECRET` 开启自动云同步（VPS 空库时自动全量推送当前浏览器已有任务，非空库时自动合并同步且不再把未编辑的新手示例推成重复任务）；设置页同步地址亦自动预填当前域名。
+  - 新增 `visibilitychange` / `pagehide` 钩子调用 `fetch(..., { keepalive: true })`，哪怕刚拖完任务立刻关闭标签页，未落盘的改动也会即时推上 VPS；切回标签页时自动拉取最新云端变更。
+  - 新增 [deploy/openresty-veriday.conf](deploy/openresty-veriday.conf) 强制 HTTPS 单一源参考配置，彻底避免 `http://` 与 `https://` 各自产生独立浏览器缓存导致“数据消失”的错觉。
+
+---
+
 ## [0.5.3] - 2026-12-13
 
 ### 新增原生 iOS 客户端支持（Xcode 工程 + 云端自动打包未签名 `.ipa`）

@@ -45,7 +45,14 @@ import {
   type WidgetPayload,
 } from '../storage/adapter';
 import { analyzeCapture, base64ToFile } from '../ai/voiceCapture';
-import { downloadRemoteBlob, runFullSync, type SyncResult } from '../sync/syncEngine';
+import {
+  downloadRemoteBlob,
+  flushDirtyPushKeepalive,
+  probeSameOriginSyncServer,
+  runFullSync,
+  type SameOriginHealthInfo,
+  type SyncResult,
+} from '../sync/syncEngine';
 import {
   buildBackupBundleJson,
   restoreBackupBundleJson,
@@ -54,6 +61,7 @@ import {
 } from '../utils/backup';
 
 export type SyncUiState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
+export type SaveUiStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 export interface CreateItemInput {
   title?: string;
@@ -112,6 +120,10 @@ interface DayBookContextValue {
   syncState: SyncUiState;
   syncMessage: string;
   dirtyCount: number;
+  saveStatus: SaveUiStatus;
+  lastSavedAt: string | null;
+  sameOriginServer: SameOriginHealthInfo | null;
+  connectSameOriginSync: (authToken: string) => Promise<SyncResult>;
   selectedItemId: string | null;
   selectedOccurrenceDate: string | null;
   isDraftOpen: boolean;
@@ -356,6 +368,9 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [dirtyKeys, setDirtyKeys] = useState<string[]>([]);
   const [syncState, setSyncState] = useState<SyncUiState>('local');
   const [syncMessage, setSyncMessage] = useState('仅本地存储');
+  const [saveStatus, setSaveStatus] = useState<SaveUiStatus>('idle');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [sameOriginServer, setSameOriginServer] = useState<SameOriginHealthInfo | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedOccurrenceDate, setSelectedOccurrenceDate] = useState<string | null>(null);
   const [draftItemId, setDraftItemId] = useState<string | null>(null);
@@ -499,8 +514,9 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       if (!snap.seeded && snap.items.length === 0) {
         const starter = buildStarterData(todayStr());
-        for (const p of starter.projects) await adapter.saveRecord('projects', p, true);
-        for (const it of starter.items) await adapter.saveRecord('items', it, true);
+        // Starter demo items are local-only until edited so fresh devices never pollute a synced VPS
+        for (const p of starter.projects) await adapter.saveRecord('projects', p, false);
+        for (const it of starter.items) await adapter.saveRecord('items', it, false);
         await adapter.markSeeded();
         const fresh = await adapter.loadSnapshot();
         if (!cancelled) applySnapshot(fresh);
@@ -589,29 +605,81 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [triggerSyncNow]);
 
   useEffect(() => {
+    if (!ready || adapter.kind !== 'indexeddb') return;
+    if (settings.syncServerUrl.trim()) {
+      setSameOriginServer(null);
+      return;
+    }
+    let active = true;
+    void probeSameOriginSyncServer().then((info) => {
+      if (active) setSameOriginServer(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ready, adapter.kind, settings.syncServerUrl]);
+
+  useEffect(() => {
     if (!ready || !settings.syncServerUrl.trim()) return;
     void triggerSyncNow();
     const onFocus = () => void triggerSyncNow();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (syncTimerRef.current) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        flushDirtyPushKeepalive(snapshotRef.current);
+      } else if (document.visibilityState === 'visible') {
+        void triggerSyncNow();
+      }
+    };
+    const onPageHide = () => {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      flushDirtyPushKeepalive(snapshotRef.current);
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
     const iv = window.setInterval(() => {
       if (navigator.onLine) void triggerSyncNow();
     }, 5 * 60_000);
     return () => {
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       window.clearInterval(iv);
     };
   }, [ready, settings.syncServerUrl, triggerSyncNow]);
 
   const persistRecord = useCallback(
     async <T extends { id: string }>(table: SyncTableName, record: T) => {
-      await adapter.saveRecord(table, record, true);
-      setDirtyKeys((prev) => {
+      setSaveStatus('saving');
+      try {
+        await adapter.saveRecord(table, record, true);
         const key = `${table}:${record.id}`;
-        return prev.includes(key) ? prev : [...prev, key];
-      });
-      scheduleDebouncedSync();
+        if (!snapshotRef.current.dirtyKeys.includes(key)) {
+          snapshotRef.current = {
+            ...snapshotRef.current,
+            dirtyKeys: [...snapshotRef.current.dirtyKeys, key],
+          };
+        }
+        setDirtyKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+        setSaveStatus('saved');
+        setLastSavedAt(nowIso());
+        scheduleDebouncedSync();
+      } catch (err) {
+        setSaveStatus('error');
+        showToast(
+          `本地保存失败（${err instanceof Error ? err.message : '请检查浏览器存储权限或隐私模式'}）`,
+        );
+        throw err;
+      }
     },
-    [adapter, scheduleDebouncedSync],
+    [adapter, scheduleDebouncedSync, showToast],
   );
 
   const createItem = useCallback(
@@ -648,6 +716,11 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deletedAt: null,
       };
 
+      // Update snapshotRef synchronously so rapid same-tick edits never see stale state
+      snapshotRef.current = {
+        ...snapshotRef.current,
+        items: [item, ...snapshotRef.current.items],
+      };
       setItems((prev) => [item, ...prev]);
       await persistRecord('items', item);
       return item;
@@ -800,6 +873,11 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
+      // Update snapshotRef synchronously so back-to-back keystrokes/drags never clobber each other
+      snapshotRef.current = {
+        ...snapshotRef.current,
+        items: snapshotRef.current.items.map((it) => (it.id === id ? merged : it)),
+      };
       setItems((prev) => prev.map((it) => (it.id === id ? merged : it)));
       await persistRecord('items', merged);
     },
@@ -1787,6 +1865,38 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [adapter],
   );
 
+  const connectSameOriginSync = useCallback(
+    async (authToken: string): Promise<SyncResult> => {
+      const origin = sameOriginServer?.origin ?? window.location.origin;
+      const trimmedToken = authToken.trim();
+      const prevSettings = snapshotRef.current.settings;
+      const nextSettings: AppSettings = {
+        ...prevSettings,
+        syncServerUrl: origin,
+        syncAuthToken: trimmedToken,
+        lastServerSeq: 0,
+      };
+      await adapter.saveSettings(nextSettings);
+      snapshotRef.current = { ...snapshotRef.current, settings: nextSettings };
+      setSettings(nextSettings);
+
+      // If VPS is still empty (latestSeq <= 1) and browser already has local tasks, push everything
+      const serverIsEmpty = (sameOriginServer?.latestSeq ?? 0) <= 1;
+      const res = await triggerSyncNow({ forceFullPush: serverIsEmpty });
+      if (!res.ok) {
+        // Revert broken credentials so the onboarding prompt stays clear instead of looping errors
+        await adapter.saveSettings(prevSettings);
+        snapshotRef.current = { ...snapshotRef.current, settings: prevSettings };
+        setSettings(prevSettings);
+        return res;
+      }
+      setSameOriginServer(null);
+      showToast('✓ 已连接云端同步，后续所有编辑将实时自动保存到你的 VPS！');
+      return res;
+    },
+    [adapter, sameOriginServer, showToast, triggerSyncNow],
+  );
+
   const exportBackupJson = useCallback((): string => {
     const bundle: BackupBundle = {
       version: 2,
@@ -1944,6 +2054,10 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     syncState,
     syncMessage,
     dirtyCount: dirtyKeys.length,
+    saveStatus,
+    lastSavedAt,
+    sameOriginServer,
+    connectSameOriginSync,
     selectedItemId,
     selectedOccurrenceDate,
     isDraftOpen: Boolean(draftItemId && selectedItemId === draftItemId),

@@ -122,6 +122,8 @@ const MainShell: React.FC = () => {
     syncState,
     syncMessage,
     dirtyCount,
+    sameOriginServer,
+    connectSameOriginSync,
     archivedItems,
     archivedProjects,
     deletedItems,
@@ -147,6 +149,10 @@ const MainShell: React.FC = () => {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [cloudBannerDismissed, setCloudBannerDismissed] = useState(false);
+  const [quickSyncToken, setQuickSyncToken] = useState('');
+  const [quickSyncBusy, setQuickSyncBusy] = useState(false);
+  const [quickSyncError, setQuickSyncError] = useState('');
 
   // Auto-hide floating desktop sidebar (defaults to unpinned auto-hide; user can pin anytime)
   const [sidebarPinned, setSidebarPinned] = useState<boolean>(loadSavedSidebarPinned);
@@ -517,6 +523,65 @@ const MainShell: React.FC = () => {
             </button>
           </div>
         </header>
+
+        {/* Auto-detected Self-Hosted VPS Sync Onboarding Banner */}
+        {sameOriginServer && !settings.syncServerUrl.trim() && !cloudBannerDismissed && (
+          <div className="border-b border-[var(--amber)]/35 bg-[var(--amber-soft)]/70 px-4 py-2 text-xs text-[var(--ink-primary)] md:pl-16">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickSyncToken.trim() || quickSyncBusy) return;
+                setQuickSyncBusy(true);
+                setQuickSyncError('');
+                try {
+                  const res = await connectSameOriginSync(quickSyncToken);
+                  if (!res.ok) {
+                    setQuickSyncError(res.error ?? '连接失败，请检查访问令牌（AUTH_SECRET）');
+                  } else {
+                    setQuickSyncToken('');
+                  }
+                } finally {
+                  setQuickSyncBusy(false);
+                }
+              }}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <CloudOff className="h-4 w-4 shrink-0 text-[var(--amber)]" />
+                <span className="font-medium leading-snug">
+                  检测到当前站点已运行云端同步服务，但<b>尚未连接同步</b>（目前仅保存在本机浏览器）
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="password"
+                  value={quickSyncToken}
+                  onChange={(e) => setQuickSyncToken(e.target.value)}
+                  placeholder="输入 VPS 访问令牌 (AUTH_SECRET)"
+                  className="w-48 sm:w-56 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-xs text-[var(--ink-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!quickSyncToken.trim() || quickSyncBusy}
+                  className="rounded-xl bg-[var(--accent)] px-3 py-1 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition"
+                >
+                  {quickSyncBusy ? '连接中...' : '连接并自动同步'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCloudBannerDismissed(true)}
+                  className="rounded-lg p-1 text-[var(--ink-muted)] hover:bg-[var(--bg-card)]/70 hover:text-[var(--ink-primary)]"
+                  title="本次暂不提示"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </form>
+            {quickSyncError && (
+              <p className="mt-1 text-[11px] font-medium text-[var(--rose)]">{quickSyncError}</p>
+            )}
+          </div>
+        )}
 
         {/* Horizontal split container */}
         <div className="flex min-h-0 flex-1 overflow-hidden">

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AREAS, DEFAULT_SETTINGS, DEFAULT_STATUSES, type Attachment, type Item } from '@daybook/core';
 import type { LocalSnapshot, StorageAdapter } from '../storage/adapter';
-import { runFullSync } from '../sync/syncEngine';
+import { flushDirtyPushKeepalive, runFullSync } from '../sync/syncEngine';
 import {
   base64ToUint8,
   buildBackupBundleJson,
@@ -205,6 +205,45 @@ describe('v3 full backup bundle & forceFullPush disaster rescue', () => {
       expect(res.latestSeq).toBe(1);
       expect(calls.some((c) => c.method === 'PUT' && c.url.includes(sha))).toBe(true);
       expect(calls.some((c) => c.method === 'GET' && c.url.endsWith('/api/sync/pull?since=0'))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('flushDirtyPushKeepalive dispatches a keepalive push when unsynced local changes exist', () => {
+    const item = makeMockItem('item_dirty_1', '关页前刚刚调整好的任务');
+    const snapshot: LocalSnapshot = {
+      statuses: DEFAULT_STATUSES,
+      areas: DEFAULT_AREAS,
+      projects: [],
+      items: [item],
+      subtasks: [],
+      completionLogs: [],
+      attachments: [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        syncServerUrl: 'https://veriday.daoyaotu.cn',
+        syncAuthToken: 'my-vps-secret',
+      },
+      dirtyKeys: ['items:item_dirty_1'],
+      seeded: true,
+    };
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const sent = flushDirtyPushKeepalive(snapshot);
+      expect(sent).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe('https://veriday.daoyaotu.cn/api/sync/push');
+      expect(init.keepalive).toBe(true);
+      expect((init.headers as Record<string, string>).Authorization).toBe('Bearer my-vps-secret');
+      const parsed = JSON.parse(String(init.body)) as { changes: { items: Item[] } };
+      expect(parsed.changes.items.map((i) => i.id)).toEqual(['item_dirty_1']);
+
+      // No-op when nothing is dirty
+      expect(flushDirtyPushKeepalive({ ...snapshot, dirtyKeys: [] })).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }

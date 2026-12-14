@@ -460,6 +460,12 @@ class IndexedDBStorageAdapter implements StorageAdapter {
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
+    // Best-effort request for persistent browser storage to prevent eviction
+    try {
+      void navigator.storage?.persist?.();
+    } catch {
+      // ignore unsupported environments
+    }
   }
 
   private getDb(): IDBDatabase {
@@ -528,51 +534,78 @@ class IndexedDBStorageAdapter implements StorageAdapter {
     markDirty = true,
   ): Promise<void> {
     const db = this.getDb();
-    const tx = db.transaction([table, 'meta'], 'readwrite');
-    tx.objectStore(table).put(record);
-    if (markDirty) {
-      const dirtyRow = await reqToPromise<{ key: string; value: string[] } | undefined>(
-        tx.objectStore('meta').get('dirtyKeys'),
-      );
-      const set = new Set(dirtyRow?.value ?? []);
-      set.add(`${table}:${record.id}`);
-      tx.objectStore('meta').put({ key: 'dirtyKeys', value: Array.from(set) });
-    }
-    await txDone(tx);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([table, 'meta'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+
+      tx.objectStore(table).put(record);
+      if (markDirty) {
+        const metaStore = tx.objectStore('meta');
+        const getReq = metaStore.get('dirtyKeys');
+        getReq.onsuccess = () => {
+          const dirtyRow = getReq.result as { key: string; value: string[] } | undefined;
+          const set = new Set(dirtyRow?.value ?? []);
+          set.add(`${table}:${record.id}`);
+          metaStore.put({ key: 'dirtyKeys', value: Array.from(set) });
+        };
+      }
+    });
   }
 
   async deleteRecordHard(table: SyncTableName, id: string): Promise<void> {
     const db = this.getDb();
-    const tx = db.transaction([table, 'meta'], 'readwrite');
-    tx.objectStore(table).delete(id);
-    const dirtyRow = await reqToPromise<{ key: string; value: string[] } | undefined>(
-      tx.objectStore('meta').get('dirtyKeys'),
-    );
-    const targetKey = `${table}:${id}`;
-    const remaining = (dirtyRow?.value ?? []).filter((k) => k !== targetKey);
-    tx.objectStore('meta').put({ key: 'dirtyKeys', value: remaining });
-    await txDone(tx);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([table, 'meta'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+
+      tx.objectStore(table).delete(id);
+      const metaStore = tx.objectStore('meta');
+      const getReq = metaStore.get('dirtyKeys');
+      getReq.onsuccess = () => {
+        const dirtyRow = getReq.result as { key: string; value: string[] } | undefined;
+        const targetKey = `${table}:${id}`;
+        const remaining = (dirtyRow?.value ?? []).filter((k) => k !== targetKey);
+        metaStore.put({ key: 'dirtyKeys', value: remaining });
+      };
+    });
   }
 
   async saveRemoteBatch(changes: Partial<SyncChangeset>, clearDirtyKeys: string[] = []): Promise<void> {
     const db = this.getDb();
-    const tx = db.transaction([...ALL_TABLES, 'meta'], 'readwrite');
-    for (const table of ALL_TABLES) {
-      const list = changes[table] as Array<{ id: string }> | undefined;
-      if (list && list.length > 0) {
-        const store = tx.objectStore(table);
-        for (const rec of list) store.put(rec);
-      }
-    }
-    if (clearDirtyKeys.length > 0) {
-      const dirtyRow = await reqToPromise<{ key: string; value: string[] } | undefined>(
-        tx.objectStore('meta').get('dirtyKeys'),
-      );
-      const removeSet = new Set(clearDirtyKeys);
-      const remaining = (dirtyRow?.value ?? []).filter((k) => !removeSet.has(k));
-      tx.objectStore('meta').put({ key: 'dirtyKeys', value: remaining });
-    }
-    await txDone(tx);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([...ALL_TABLES, 'meta'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+
+      const metaStore = tx.objectStore('meta');
+      const getReq = metaStore.get('dirtyKeys');
+      getReq.onsuccess = () => {
+        const dirtyRow = getReq.result as { key: string; value: string[] } | undefined;
+        const removeSet = new Set(clearDirtyKeys);
+        const remaining = (dirtyRow?.value ?? []).filter((k) => !removeSet.has(k));
+        if (clearDirtyKeys.length > 0) {
+          metaStore.put({ key: 'dirtyKeys', value: remaining });
+        }
+        // Protect any locally-edited records created while this sync request was in flight
+        const stillDirtySet = new Set(remaining);
+        for (const table of ALL_TABLES) {
+          const list = changes[table] as Array<{ id: string }> | undefined;
+          if (list && list.length > 0) {
+            const store = tx.objectStore(table);
+            for (const rec of list) {
+              if (!stillDirtySet.has(`${table}:${rec.id}`)) {
+                store.put(rec);
+              }
+            }
+          }
+        }
+      };
+    });
   }
 
   async replaceAllData(data: SyncChangeset, markAllDirty = true): Promise<void> {
