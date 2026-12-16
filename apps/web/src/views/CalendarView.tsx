@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -33,6 +34,22 @@ interface DayEntry {
   item: Item;
   isRecurringInstance: boolean;
   done: boolean;
+}
+
+interface CalendarPointerDrag {
+  itemId: string;
+  occDate: string | null;
+  sourceDate: string | null;
+  title: string;
+  bg: string;
+  border: string;
+  accent: string;
+  hasArea: boolean;
+  width: number;
+  offsetX: number;
+  offsetY: number;
+  clientX: number;
+  clientY: number;
 }
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -74,6 +91,20 @@ export const CalendarView: React.FC = () => {
   const [focusedCardKey, setFocusedCardKey] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [dragOverInbox, setDragOverInbox] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<CalendarPointerDrag | null>(null);
+
+  const calendarScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingDragRef = useRef<
+    (CalendarPointerDrag & { startX: number; startY: number }) | null
+  >(null);
+  const activeDragRef = useRef<CalendarPointerDrag | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const wheelEdgeAccumRef = useRef(0);
+  const lastPeriodFlipAtRef = useRef(0);
+  const edgeScrollRafRef = useRef<number | null>(null);
+  const hoverShiftTimerRef = useRef<number | null>(null);
+  const hoverShiftDirRef = useRef<number>(0);
 
   const visibleDays = useMemo(() => {
     if (calMode === 'month') {
@@ -181,28 +212,40 @@ export const CalendarView: React.FC = () => {
     return map;
   }, [activeItems, completedDatesByItem, completedKeySet, filterAreaId, getEffectiveArea, statusMap, visibleDays]);
 
-  const shiftPeriod = (delta: number) => {
-    if (calMode === 'next7') {
-      setCalMode('week');
-      const next = addDays(today, delta * 7);
-      setWeekAnchor(next);
-      const p = parseDateStr(next);
-      setViewYear(p.year);
-      setViewMonth(p.month);
-      return;
-    }
-    if (calMode === 'week') {
-      const next = addDays(weekAnchor, delta * 7);
-      setWeekAnchor(next);
-      const p = parseDateStr(next);
-      setViewYear(p.year);
-      setViewMonth(p.month);
-      return;
-    }
-    const total = viewYear * 12 + (viewMonth - 1) + delta;
-    setViewYear(Math.floor(total / 12));
-    setViewMonth(((total % 12) + 12) % 12 + 1);
-  };
+  const periodRef = useRef({ calMode, viewYear, viewMonth, weekAnchor });
+  periodRef.current = { calMode, viewYear, viewMonth, weekAnchor };
+
+  const shiftPeriod = useCallback(
+    (delta: number) => {
+      const cur = periodRef.current;
+      if (cur.calMode === 'next7') {
+        const next = addDays(today, delta * 7);
+        const p = parseDateStr(next);
+        periodRef.current = { calMode: 'week', viewYear: p.year, viewMonth: p.month, weekAnchor: next };
+        setCalMode('week');
+        setWeekAnchor(next);
+        setViewYear(p.year);
+        setViewMonth(p.month);
+        return;
+      }
+      if (cur.calMode === 'week') {
+        const next = addDays(cur.weekAnchor, delta * 7);
+        const p = parseDateStr(next);
+        periodRef.current = { ...cur, viewYear: p.year, viewMonth: p.month, weekAnchor: next };
+        setWeekAnchor(next);
+        setViewYear(p.year);
+        setViewMonth(p.month);
+        return;
+      }
+      const total = cur.viewYear * 12 + (cur.viewMonth - 1) + delta;
+      const nextYear = Math.floor(total / 12);
+      const nextMonth = (((total % 12) + 12) % 12) + 1;
+      periodRef.current = { ...cur, viewYear: nextYear, viewMonth: nextMonth };
+      setViewYear(nextYear);
+      setViewMonth(nextMonth);
+    },
+    [today],
+  );
 
   const jumpToday = () => {
     const p = parseDateStr(today);
@@ -211,49 +254,340 @@ export const CalendarView: React.FC = () => {
     setWeekAnchor(today);
   };
 
-  const handleDropOnDay = (dateStr: string, e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOverDate(null);
-    const draggedId = e.dataTransfer.getData('text/daybook-item-id');
-    const draggedOccDate = e.dataTransfer.getData('text/daybook-occ-date');
-    if (!draggedId) return;
-    const item = activeItems.find((i) => i.id === draggedId);
-    if (!item) return;
+  const commitDropOnDay = useCallback(
+    (itemId: string, draggedOccDate: string | null, dateStr: string) => {
+      const item = activeItems.find((i) => i.id === itemId);
+      if (!item) return;
 
-    if (item.recurrence) {
-      const fromDate = draggedOccDate || item.nextOccurrenceDate || today;
-      if (fromDate === dateStr) return;
-      void moveRecurringOccurrence(item.id, fromDate, dateStr);
-      return;
+      if (item.recurrence) {
+        const fromDate = draggedOccDate || item.nextOccurrenceDate || today;
+        if (fromDate === dateStr) return;
+        void moveRecurringOccurrence(item.id, fromDate, dateStr);
+        return;
+      }
+
+      if (item.startDate === dateStr && item.dueDate === dateStr) return;
+
+      const prevStart = item.startDate;
+      const prevDue = item.dueDate;
+      void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
+      showToast(`已将「${item.title || '事项'}」排期至 ${formatChineseDate(dateStr)}`, {
+        undoLabel: '撤销',
+        onUndo: () =>
+          updateItem(item.id, {
+            startDate: prevStart,
+            dueDate: prevDue,
+          }),
+      });
+    },
+    [activeItems, moveRecurringOccurrence, showToast, today, updateItem],
+  );
+
+  const commitDropOnInbox = useCallback(
+    (itemId: string) => {
+      const item = activeItems.find((i) => i.id === itemId);
+      if (!item || item.recurrence) return;
+      if (!item.startDate && !item.dueDate) return;
+      const prevStart = item.startDate;
+      const prevDue = item.dueDate;
+      void updateItem(item.id, { startDate: null, dueDate: null });
+      showToast(`已将「${item.title || '事项'}」移回无日期收件箱`, {
+        undoLabel: '撤销',
+        onUndo: () => updateItem(item.id, { startDate: prevStart, dueDate: prevDue }),
+      });
+    },
+    [activeItems, showToast, updateItem],
+  );
+
+  const shiftPeriodRef = useRef(shiftPeriod);
+  shiftPeriodRef.current = shiftPeriod;
+  const calModeRef = useRef(calMode);
+  calModeRef.current = calMode;
+  const commitDropOnDayRef = useRef(commitDropOnDay);
+  commitDropOnDayRef.current = commitDropOnDay;
+  const commitDropOnInboxRef = useRef(commitDropOnInbox);
+  commitDropOnInboxRef.current = commitDropOnInbox;
+
+  const hitTestCalendarTarget = useCallback((x: number, y: number) => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    if (!el) {
+      setDragOverDate(null);
+      setDragOverInbox(false);
+      return { day: null as string | null, inbox: false, shiftDir: 0 };
     }
+    const shiftBtn = el.closest?.('[data-calendar-shift]') as HTMLElement | null;
+    const shiftDir = shiftBtn ? Number(shiftBtn.dataset.calendarShift || '0') : 0;
 
-    const prevStart = item.startDate;
-    const prevDue = item.dueDate;
-    void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
-    showToast(`已将「${item.title || '事项'}」排期至 ${formatChineseDate(dateStr)}`, {
-      undoLabel: '撤销',
-      onUndo: () =>
-        updateItem(item.id, {
-          startDate: prevStart,
-          dueDate: prevDue,
-        }),
-    });
-  };
-
-  const handleDropOnInbox = (e: React.DragEvent) => {
-    e.preventDefault();
+    const dayEl = el.closest?.('[data-calendar-day]') as HTMLElement | null;
+    if (dayEl?.dataset.calendarDay) {
+      setDragOverDate(dayEl.dataset.calendarDay);
+      setDragOverInbox(false);
+      return { day: dayEl.dataset.calendarDay, inbox: false, shiftDir };
+    }
+    const inboxEl = el.closest?.('[data-calendar-inbox="true"]');
+    if (inboxEl) {
+      setDragOverDate(null);
+      setDragOverInbox(true);
+      return { day: null, inbox: true, shiftDir };
+    }
+    setDragOverDate(null);
     setDragOverInbox(false);
-    const draggedId = e.dataTransfer.getData('text/daybook-item-id');
-    if (!draggedId) return;
-    const item = activeItems.find((i) => i.id === draggedId);
-    if (!item || item.recurrence) return;
-    const prevStart = item.startDate;
-    const prevDue = item.dueDate;
-    void updateItem(item.id, { startDate: null, dueDate: null });
-    showToast(`已将「${item.title || '事项'}」移回无日期收件箱`, {
-      undoLabel: '撤销',
-      onUndo: () => updateItem(item.id, { startDate: prevStart, dueDate: prevDue }),
-    });
+    return { day: null, inbox: false, shiftDir };
+  }, []);
+
+  const clearPointerDragState = useCallback((suppressClick: boolean) => {
+    pendingDragRef.current = null;
+    activeDragRef.current = null;
+    wheelEdgeAccumRef.current = 0;
+    hoverShiftDirRef.current = 0;
+    if (hoverShiftTimerRef.current !== null) {
+      window.clearTimeout(hoverShiftTimerRef.current);
+      hoverShiftTimerRef.current = null;
+    }
+    if (edgeScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(edgeScrollRafRef.current);
+      edgeScrollRafRef.current = null;
+    }
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    setActiveDrag(null);
+    setDragOverDate(null);
+    setDragOverInbox(false);
+    if (suppressClick) {
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 120);
+    }
+  }, []);
+
+  // Pointer-event drag lifecycle: supports simultaneous left-button drag + mouse wheel scroll/period flip!
+  useEffect(() => {
+    const startEdgeAutoScrollLoop = () => {
+      if (edgeScrollRafRef.current !== null) return;
+      const tick = () => {
+        if (!activeDragRef.current) {
+          edgeScrollRafRef.current = null;
+          return;
+        }
+        const scrollEl = calendarScrollRef.current;
+        if (scrollEl) {
+          const rect = scrollEl.getBoundingClientRect();
+          const { x, y } = lastPointerRef.current;
+          const edgeZone = 52;
+          let dy = 0;
+          if (x >= rect.left && x <= rect.right) {
+            if (y >= rect.top && y < rect.top + edgeZone) {
+              dy = -Math.ceil(((rect.top + edgeZone - y) / edgeZone) * 14);
+            } else if (y <= rect.bottom && y > rect.bottom - edgeZone) {
+              dy = Math.ceil(((y - (rect.bottom - edgeZone)) / edgeZone) * 14);
+            }
+          }
+          if (dy !== 0) {
+            const prev = scrollEl.scrollTop;
+            scrollEl.scrollTop += dy;
+            if (scrollEl.scrollTop !== prev) {
+              hitTestCalendarTarget(x, y);
+            }
+          }
+        }
+        edgeScrollRafRef.current = window.requestAnimationFrame(tick);
+      };
+      edgeScrollRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+
+      if (!activeDragRef.current) {
+        const pending = pendingDragRef.current;
+        if (!pending) return;
+        // If mouse left button was released outside window, abort cleanly
+        if ((e.buttons & 1) === 0) {
+          pendingDragRef.current = null;
+          return;
+        }
+        const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
+        if (dist < 6) return;
+
+        const started: CalendarPointerDrag = {
+          itemId: pending.itemId,
+          occDate: pending.occDate,
+          sourceDate: pending.sourceDate,
+          title: pending.title,
+          bg: pending.bg,
+          border: pending.border,
+          accent: pending.accent,
+          hasArea: pending.hasArea,
+          width: pending.width,
+          offsetX: pending.offsetX,
+          offsetY: pending.offsetY,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        };
+        activeDragRef.current = started;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+        setActiveDrag(started);
+        startEdgeAutoScrollLoop();
+      } else {
+        const updated: CalendarPointerDrag = {
+          ...activeDragRef.current,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        };
+        activeDragRef.current = updated;
+        setActiveDrag(updated);
+      }
+
+      const hit = hitTestCalendarTarget(e.clientX, e.clientY);
+      // Allow hovering the < / > period buttons while dragging to flip weeks/months
+      if (hit.shiftDir !== 0 && hit.shiftDir !== hoverShiftDirRef.current) {
+        hoverShiftDirRef.current = hit.shiftDir;
+        if (hoverShiftTimerRef.current !== null) window.clearTimeout(hoverShiftTimerRef.current);
+        hoverShiftTimerRef.current = window.setTimeout(() => {
+          if (activeDragRef.current && hoverShiftDirRef.current !== 0) {
+            shiftPeriodRef.current(hoverShiftDirRef.current);
+            hoverShiftDirRef.current = 0;
+          }
+        }, 420);
+      } else if (hit.shiftDir === 0 && hoverShiftDirRef.current !== 0) {
+        hoverShiftDirRef.current = 0;
+        if (hoverShiftTimerRef.current !== null) {
+          window.clearTimeout(hoverShiftTimerRef.current);
+          hoverShiftTimerRef.current = null;
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!activeDragRef.current) return;
+      e.preventDefault();
+
+      const dy = e.deltaY;
+      if (dy === 0) return;
+
+      const scrollEl = calendarScrollRef.current;
+      const canScrollDown =
+        scrollEl !== null && scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 2;
+      const canScrollUp = scrollEl !== null && scrollEl.scrollTop > 2;
+
+      if (dy > 0 && canScrollDown && scrollEl) {
+        scrollEl.scrollTop += dy;
+        wheelEdgeAccumRef.current = 0;
+      } else if (dy < 0 && canScrollUp && scrollEl) {
+        scrollEl.scrollTop += dy;
+        wheelEdgeAccumRef.current = 0;
+      } else {
+        // At top/bottom edge (or in week view with no scrollbars): wheel flips to next/prev week or month!
+        const sameDir =
+          (dy > 0 && wheelEdgeAccumRef.current >= 0) ||
+          (dy < 0 && wheelEdgeAccumRef.current <= 0);
+        wheelEdgeAccumRef.current = sameDir ? wheelEdgeAccumRef.current + dy : dy;
+        const threshold = calModeRef.current === 'month' ? 110 : 60;
+        const cooldownMs = 380;
+        const now = Date.now();
+        if (
+          Math.abs(wheelEdgeAccumRef.current) >= threshold &&
+          now - lastPeriodFlipAtRef.current >= cooldownMs
+        ) {
+          const dir = wheelEdgeAccumRef.current > 0 ? 1 : -1;
+          wheelEdgeAccumRef.current = 0;
+          lastPeriodFlipAtRef.current = now;
+          shiftPeriodRef.current(dir);
+          if (scrollEl) {
+            window.requestAnimationFrame(() => {
+              scrollEl.scrollTop = dir > 0 ? 0 : scrollEl.scrollHeight;
+              hitTestCalendarTarget(lastPointerRef.current.x, lastPointerRef.current.y);
+            });
+            return;
+          }
+        }
+      }
+
+      window.requestAnimationFrame(() => {
+        if (activeDragRef.current) {
+          hitTestCalendarTarget(lastPointerRef.current.x, lastPointerRef.current.y);
+        }
+      });
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const drag = activeDragRef.current;
+      if (!drag) {
+        pendingDragRef.current = null;
+        return;
+      }
+      const hit = hitTestCalendarTarget(e.clientX, e.clientY);
+      clearPointerDragState(true);
+      if (hit.day) {
+        commitDropOnDayRef.current(drag.itemId, drag.occDate, hit.day);
+      } else if (hit.inbox) {
+        commitDropOnInboxRef.current(drag.itemId);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && (activeDragRef.current || pendingDragRef.current)) {
+        clearPointerDragState(true);
+      }
+    };
+
+    const onCancel = () => {
+      if (activeDragRef.current || pendingDragRef.current) {
+        clearPointerDragState(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
+      clearPointerDragState(false);
+    };
+  }, [clearPointerDragState, hitTestCalendarTarget]);
+
+  const beginCardPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    item: Item,
+    surface: { bg: string; border: string; accent: string },
+    hasArea: boolean,
+    occDate: string | null,
+    sourceDate: string | null,
+  ) => {
+    // Only initiate left-button mouse/pen drag (keep native touch scrolling on mobile)
+    if (e.button !== 0 || e.pointerType === 'touch') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    pendingDragRef.current = {
+      itemId: item.id,
+      occDate,
+      sourceDate,
+      title: item.title || '未命名事项',
+      bg: surface.bg,
+      border: surface.border,
+      accent: surface.accent,
+      hasArea,
+      width: Math.min(240, Math.max(140, rect.width)),
+      offsetX: Math.min(rect.width - 12, Math.max(12, e.clientX - rect.left)),
+      offsetY: Math.min(rect.height - 8, Math.max(8, e.clientY - rect.top)),
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+    };
   };
 
   const weekdayHeaders =
@@ -298,9 +632,10 @@ export const CalendarView: React.FC = () => {
             <div className="flex items-center gap-0.5 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-1 py-0.5">
               <button
                 type="button"
+                data-calendar-shift="-1"
                 onClick={() => shiftPeriod(-1)}
                 className="rounded-lg p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-                title="上一周期"
+                title="上一周期（拖卡片悬停于此或向上滚轮可翻页）"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -313,9 +648,10 @@ export const CalendarView: React.FC = () => {
               </button>
               <button
                 type="button"
+                data-calendar-shift="1"
                 onClick={() => shiftPeriod(1)}
                 className="rounded-lg p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-                title="下一周期"
+                title="下一周期（拖卡片悬停于此或向下滚轮可翻页）"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -413,12 +749,7 @@ export const CalendarView: React.FC = () => {
         {/* Non-blocking Dockable Inbox Panel (drag cards straight into ANY calendar day!) */}
         {showInboxDock && (
           <aside
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOverInbox(true);
-            }}
-            onDragLeave={() => setDragOverInbox(false)}
-            onDrop={handleDropOnInbox}
+            data-calendar-inbox="true"
             className={`journal-card flex w-64 shrink-0 flex-col rounded-2xl p-3 transition ${
               dragOverInbox ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50' : ''
             }`}
@@ -452,13 +783,18 @@ export const CalendarView: React.FC = () => {
                 undatedItems.map((it) => {
                   const area = getEffectiveArea(it);
                   const surface = getAreaCardSurface(area);
+                  const isDraggingThis = activeDrag?.itemId === it.id && !activeDrag.sourceDate;
                   return (
                     <div
                       key={it.id}
                       data-item-card={`${it.id}::`}
-                      draggable
-                      onDragStart={(e) => e.dataTransfer.setData('text/daybook-item-id', it.id)}
-                      onClick={() => openItemDrawer(it.id, null)}
+                      onPointerDown={(e) =>
+                        beginCardPointerDown(e, it, surface, Boolean(area), null, null)
+                      }
+                      onClick={() => {
+                        if (suppressNextClickRef.current) return;
+                        openItemDrawer(it.id, null);
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setContextMenu({ item: it, x: e.clientX, y: e.clientY });
@@ -471,7 +807,9 @@ export const CalendarView: React.FC = () => {
                         borderLeftColor: area ? surface.accent : surface.border,
                         borderLeftWidth: area ? 3 : 1,
                       }}
-                      className="cursor-pointer rounded-xl border p-2.5 shadow-2xs transition hover:shadow-xs"
+                      className={`cursor-grab active:cursor-grabbing rounded-xl border p-2.5 shadow-2xs transition hover:shadow-xs select-none ${
+                        isDraggingThis ? 'opacity-35 ring-1 ring-dashed ring-[var(--accent)]' : ''
+                      }`}
                     >
                       <p
                         title={it.title || '未命名事项'}
@@ -549,7 +887,7 @@ export const CalendarView: React.FC = () => {
             })}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div ref={calendarScrollRef} className="flex-1 min-h-0 overflow-y-auto">
             <div
               className={`grid ${
                 calMode === 'month'
@@ -569,6 +907,7 @@ export const CalendarView: React.FC = () => {
                 return (
                   <div
                     key={d}
+                    data-calendar-day={d}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       void openNewItemDrawer({
@@ -577,19 +916,11 @@ export const CalendarView: React.FC = () => {
                         areaId: filterAreaId,
                       });
                     }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (dragOverDate !== d) setDragOverDate(d);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverDate === d) setDragOverDate(null);
-                    }}
-                    onDrop={(e) => handleDropOnDay(d, e)}
                     className={`group/cell min-w-0 flex flex-col border-b border-[var(--border-warm)]/75 p-2 transition-colors ${
                       isLastCol ? '' : calMode === 'month' ? 'border-r' : 'md:border-r'
                     } ${
                       isDragTarget
-                        ? 'bg-[var(--accent-soft)]/70'
+                        ? 'bg-[var(--accent-soft)]/70 ring-2 ring-inset ring-[var(--accent)]/60'
                         : inCurrentMonth
                           ? meta.isRestDay
                             ? 'bg-[var(--bg-paper)]/85'
@@ -695,20 +1026,26 @@ export const CalendarView: React.FC = () => {
                       const isSelected = selectedItemId === item.id || focusedCardKey === cardKey;
                       const prioColor = PRIORITY_COLORS[item.priority];
 
+                      const isDraggingThis =
+                        activeDrag?.itemId === item.id && activeDrag.sourceDate === d;
+
                       return (
                         <div
                           key={cardKey}
                           data-item-card={`${item.id}::${isRecurringInstance ? d : ''}`}
-                          draggable
-                          onDragStart={(e) => {
-                            e.stopPropagation();
-                            e.dataTransfer.setData('text/daybook-item-id', item.id);
-                            if (isRecurringInstance) {
-                              e.dataTransfer.setData('text/daybook-occ-date', d);
-                            }
-                          }}
+                          onPointerDown={(e) =>
+                            beginCardPointerDown(
+                              e,
+                              item,
+                              surface,
+                              Boolean(area),
+                              isRecurringInstance ? d : null,
+                              d,
+                            )
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (suppressNextClickRef.current) return;
                             setFocusedCardKey(cardKey);
                             openItemDrawer(item.id, isRecurringInstance ? d : null);
                           }}
@@ -738,9 +1075,9 @@ export const CalendarView: React.FC = () => {
                                 : surface.border,
                             borderLeftWidth: area ? 3 : 1,
                           }}
-                          className={`group/card relative min-w-0 overflow-hidden cursor-pointer rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
+                          className={`group/card relative min-w-0 overflow-hidden cursor-grab active:cursor-grabbing select-none rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
                             isSelected ? 'ring-2 ring-offset-0' : ''
-                          } ${done ? 'opacity-60' : ''}`}
+                          } ${isDraggingThis ? 'opacity-35 ring-1 ring-dashed ring-[var(--accent)]' : done ? 'opacity-60' : ''}`}
                         >
                           <div
                             title={item.title || '未命名事项...'}
@@ -801,6 +1138,44 @@ export const CalendarView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Floating Drag Ghost Card (pointer-events-none so wheel & elementFromPoint hit target days cleanly) */}
+      {activeDrag &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: 0,
+              top: 0,
+              width: activeDrag.width,
+              transform: `translate3d(${Math.round(activeDrag.clientX - activeDrag.offsetX)}px, ${Math.round(activeDrag.clientY - activeDrag.offsetY)}px, 0) rotate(1.2deg)`,
+              backgroundColor: activeDrag.bg,
+              borderTopColor: activeDrag.accent,
+              borderRightColor: activeDrag.accent,
+              borderBottomColor: activeDrag.accent,
+              borderLeftColor: activeDrag.accent,
+              borderLeftWidth: activeDrag.hasArea ? 3 : 1,
+            }}
+            className="pointer-events-none fixed z-[80] rounded-xl border p-2 shadow-[0_14px_32px_rgba(32,48,40,0.24)] ring-1 ring-[var(--accent)]/40"
+          >
+            <div className="truncate text-[12.5px] font-semibold leading-snug text-[var(--ink-primary)]">
+              {activeDrag.title}
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-1 text-[10px] font-medium text-[var(--accent)]">
+              <span className="truncate">
+                {dragOverDate
+                  ? `松手排期至 ${formatChineseDate(dragOverDate)}`
+                  : dragOverInbox
+                    ? '松手移回无日期收件箱'
+                    : '滚轮可滚动 / 翻周'}
+              </span>
+              <span className="shrink-0 text-[9.5px] text-[var(--ink-muted)]">Esc</span>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
