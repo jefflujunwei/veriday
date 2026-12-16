@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Calendar,
@@ -74,6 +74,75 @@ export const AreasProjectsView: React.FC = () => {
       [...activeProjects, ...archivedProjects].find((p) => p.id === selectedProjectId) ?? null,
     [activeProjects, archivedProjects, selectedProjectId],
   );
+
+  const [projNameDraft, setProjNameDraft] = useState('');
+  const [projNotesDraft, setProjNotesDraft] = useState('');
+  const projComposingRef = useRef(false);
+  const projSaveTimerRef = useRef<number | null>(null);
+  const projDraftRef = useRef<{ id: string | null; name: string; notesMd: string }>({
+    id: null,
+    name: '',
+    notesMd: '',
+  });
+  const selectedProjRef = useRef(selectedProject);
+  selectedProjRef.current = selectedProject;
+
+  useEffect(() => {
+    if (projSaveTimerRef.current !== null) {
+      window.clearTimeout(projSaveTimerRef.current);
+      projSaveTimerRef.current = null;
+    }
+    if (!selectedProject) {
+      setProjNameDraft('');
+      setProjNotesDraft('');
+      projDraftRef.current = { id: null, name: '', notesMd: '' };
+      return;
+    }
+    setProjNameDraft(selectedProject.name);
+    setProjNotesDraft(selectedProject.notesMd);
+    projDraftRef.current = {
+      id: selectedProject.id,
+      name: selectedProject.name,
+      notesMd: selectedProject.notesMd,
+    };
+  }, [selectedProject?.id]);
+
+  const scheduleProjectDraftSave = (nextName: string, nextNotes: string) => {
+    const cur = selectedProjRef.current;
+    if (!cur) return;
+    projDraftRef.current = { id: cur.id, name: nextName, notesMd: nextNotes };
+    if (projSaveTimerRef.current !== null) window.clearTimeout(projSaveTimerRef.current);
+    projSaveTimerRef.current = window.setTimeout(() => {
+      projSaveTimerRef.current = null;
+      if (projComposingRef.current) return;
+      const latest = selectedProjRef.current;
+      if (!latest || latest.id !== projDraftRef.current.id) return;
+      void upsertProject({
+        ...latest,
+        name: projDraftRef.current.name,
+        notesMd: projDraftRef.current.notesMd,
+      });
+    }, 350);
+  };
+
+  const flushProjectDraftSave = () => {
+    if (projSaveTimerRef.current !== null) {
+      window.clearTimeout(projSaveTimerRef.current);
+      projSaveTimerRef.current = null;
+    }
+    const latest = selectedProjRef.current;
+    if (!latest || latest.id !== projDraftRef.current.id) return;
+    if (
+      latest.name !== projDraftRef.current.name ||
+      latest.notesMd !== projDraftRef.current.notesMd
+    ) {
+      void upsertProject({
+        ...latest,
+        name: projDraftRef.current.name,
+        notesMd: projDraftRef.current.notesMd,
+      });
+    }
+  };
 
   const visibleTasks = useMemo(() => {
     return activeItems
@@ -530,10 +599,23 @@ export const AreasProjectsView: React.FC = () => {
                 <FolderKanban className="h-4 w-4" style={{ color: pSurface.accent }} />
                 <input
                   type="text"
-                  value={selectedProject.name}
-                  onChange={(e) =>
-                    void upsertProject({ ...selectedProject, name: e.target.value })
-                  }
+                  value={projNameDraft}
+                  onCompositionStart={() => {
+                    projComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    projComposingRef.current = false;
+                    setProjNameDraft(e.currentTarget.value);
+                    scheduleProjectDraftSave(e.currentTarget.value, projNotesDraft);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setProjNameDraft(val);
+                    if (!projComposingRef.current) {
+                      scheduleProjectDraftSave(val, projNotesDraft);
+                    }
+                  }}
+                  onBlur={flushProjectDraftSave}
                   className="bg-transparent text-base font-bold text-[var(--ink-primary)] focus:outline-none"
                 />
                 {daysLeft !== null && selectedProject.status !== 'completed' && (
@@ -584,11 +666,24 @@ export const AreasProjectsView: React.FC = () => {
 
             <textarea
               rows={2}
-              value={selectedProject.notesMd}
-              onChange={(e) =>
-                void upsertProject({ ...selectedProject, notesMd: e.target.value })
-              }
-              placeholder="写下项目背景、交付标准或关键节点说明（实时保存）..."
+              value={projNotesDraft}
+              onCompositionStart={() => {
+                projComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                projComposingRef.current = false;
+                setProjNotesDraft(e.currentTarget.value);
+                scheduleProjectDraftSave(projNameDraft, e.currentTarget.value);
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                setProjNotesDraft(val);
+                if (!projComposingRef.current) {
+                  scheduleProjectDraftSave(projNameDraft, val);
+                }
+              }}
+              onBlur={flushProjectDraftSave}
+              placeholder="写下项目背景、交付标准或关键节点说明（停顿自动保存）..."
               className="w-full rounded-2xl bg-[var(--bg-card)]/85 border border-[var(--border-warm)] px-3.5 py-2 text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none"
             />
           </section>

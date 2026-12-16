@@ -1,6 +1,6 @@
 {
   "name": "daybook-monorepo",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "private": true,
   "description": "派序 veriday — 维瑞派生态精简、本地优先、森系植物手账风的个人日程/待办/交办/周期管理工具",
   "workspaces": [

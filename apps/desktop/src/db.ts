@@ -381,25 +381,66 @@ export class DesktopLocalStore {
   saveRemoteBatch(
     changes: Record<string, Array<Record<string, unknown> & { id: string }>>,
     clearDirtyKeys: string[],
+    pushedUpdatedAt: Record<string, string> = {},
   ): void {
     const seq = this.nextLocalSyncSeq();
     if (this.db) {
       this.db.exec('BEGIN IMMEDIATE');
       try {
+        const readExisting = this.db.prepare(
+          'SELECT payload FROM records WHERE tbl = ? AND id = ?',
+        );
         const upsert = this.db.prepare(
           'INSERT OR REPLACE INTO records(tbl, id, payload) VALUES (?, ?, ?)',
         );
         const upsertSeq = this.db.prepare(
           'INSERT OR REPLACE INTO record_seq(tbl, id, seq) VALUES (?, ?, ?)',
         );
+        const delDirty = this.db.prepare('DELETE FROM dirty_keys WHERE key = ?');
+
+        const getLocalUpdatedAt = (tbl: string, id: string): string | null => {
+          const row = readExisting.get(tbl, id) as { payload: string } | undefined;
+          if (!row) return null;
+          try {
+            const parsed = JSON.parse(row.payload) as { updatedAt?: string };
+            return typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null;
+          } catch {
+            return null;
+          }
+        };
+
+        // Only clear dirty keys that were NOT locally edited again after the pushed timestamp
+        for (const key of clearDirtyKeys) {
+          const sep = key.indexOf(':');
+          const pushedAt = pushedUpdatedAt[key];
+          if (sep > 0 && pushedAt) {
+            const localUpdatedAt = getLocalUpdatedAt(key.slice(0, sep), key.slice(sep + 1));
+            if (localUpdatedAt && localUpdatedAt > pushedAt) {
+              continue;
+            }
+          }
+          delDirty.run(key);
+        }
+
+        const stillDirtySet = new Set(
+          (this.db.prepare('SELECT key FROM dirty_keys').all() as Array<{ key: string }>).map(
+            (r) => r.key,
+          ),
+        );
+
         for (const tbl of TABLES) {
           for (const rec of changes[tbl] ?? []) {
+            const key = `${tbl}:${rec.id}`;
+            if (stillDirtySet.has(key)) continue;
+            const localUpdatedAt = getLocalUpdatedAt(tbl, rec.id);
+            const remoteUpdatedAt = typeof rec.updatedAt === 'string' ? rec.updatedAt : null;
+            if (localUpdatedAt && remoteUpdatedAt && localUpdatedAt > remoteUpdatedAt) {
+              continue;
+            }
             upsert.run(tbl, rec.id, JSON.stringify(rec));
             upsertSeq.run(tbl, rec.id, seq);
           }
         }
-        const delDirty = this.db.prepare('DELETE FROM dirty_keys WHERE key = ?');
-        for (const key of clearDirtyKeys) delDirty.run(key);
         this.db.exec('COMMIT');
       } catch (err) {
         this.db.exec('ROLLBACK');
@@ -410,15 +451,41 @@ export class DesktopLocalStore {
 
     const fb = this.memFallback!;
     fb.recordSeqs = fb.recordSeqs ?? {};
+    const clearSet = new Set(clearDirtyKeys);
+    const nextDirty: string[] = [];
+    for (const key of fb.dirtyKeys) {
+      if (!clearSet.has(key)) {
+        nextDirty.push(key);
+        continue;
+      }
+      const sep = key.indexOf(':');
+      const pushedAt = pushedUpdatedAt[key];
+      if (sep > 0 && pushedAt) {
+        const local = fb.records[key.slice(0, sep)]?.[key.slice(sep + 1)] as
+          | { updatedAt?: string }
+          | undefined;
+        if (local?.updatedAt && local.updatedAt > pushedAt) {
+          nextDirty.push(key);
+        }
+      }
+    }
+    fb.dirtyKeys = nextDirty;
+    const stillDirtySet = new Set(nextDirty);
+
     for (const tbl of TABLES) {
       fb.records[tbl] = fb.records[tbl] ?? {};
       for (const rec of changes[tbl] ?? []) {
+        const key = `${tbl}:${rec.id}`;
+        if (stillDirtySet.has(key)) continue;
+        const local = fb.records[tbl]?.[rec.id] as { updatedAt?: string } | undefined;
+        const remoteUpdatedAt = typeof rec.updatedAt === 'string' ? rec.updatedAt : null;
+        if (local?.updatedAt && remoteUpdatedAt && local.updatedAt > remoteUpdatedAt) {
+          continue;
+        }
         fb.records[tbl][rec.id] = rec;
-        fb.recordSeqs[`${tbl}:${rec.id}`] = seq;
+        fb.recordSeqs[key] = seq;
       }
     }
-    const clearSet = new Set(clearDirtyKeys);
-    fb.dirtyKeys = fb.dirtyKeys.filter((k) => !clearSet.has(k));
     this.flushJsonFallback();
   }
 

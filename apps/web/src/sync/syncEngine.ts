@@ -232,6 +232,24 @@ export async function runFullSync(
     let pushedCount = 0;
     let conflictItemIds: string[] = [];
     const pushedKeys = Array.from(dirtySet);
+    const pushedUpdatedAt: Record<string, string> = {};
+    const recordPushedTimestamps = <T extends { id: string; updatedAt?: string }>(
+      table: SyncTableName,
+      list: T[],
+    ) => {
+      for (const rec of list) {
+        if (rec.updatedAt) {
+          pushedUpdatedAt[`${table}:${rec.id}`] = rec.updatedAt;
+        }
+      }
+    };
+    recordPushedTimestamps('statuses', dirtyChanges.statuses);
+    recordPushedTimestamps('areas', dirtyChanges.areas);
+    recordPushedTimestamps('projects', dirtyChanges.projects);
+    recordPushedTimestamps('items', dirtyChanges.items);
+    recordPushedTimestamps('subtasks', dirtyChanges.subtasks);
+    recordPushedTimestamps('completionLogs', dirtyChanges.completionLogs);
+    recordPushedTimestamps('attachments', dirtyChanges.attachments);
 
     if (dirtyCount > 0) {
       const pushRes = await fetch(`${baseUrl}/api/sync/push`, {
@@ -274,7 +292,7 @@ export async function runFullSync(
       pullJson.changes.completionLogs.length +
       pullJson.changes.attachments.length;
 
-    await adapter.saveRemoteBatch(pullJson.changes, pushedKeys);
+    await adapter.saveRemoteBatch(pullJson.changes, pushedKeys, pushedUpdatedAt);
     await adapter.saveSettings({
       ...snapshot.settings,
       lastServerSeq: pullJson.latestSeq,

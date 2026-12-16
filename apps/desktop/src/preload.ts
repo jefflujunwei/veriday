@@ -7,8 +7,11 @@ contextBridge.exposeInMainWorld('daybookDesktop', {
     ipcRenderer.invoke('daybook:saveRecord', table, record, markDirty),
   deleteRecordHard: (table: string, id: string) =>
     ipcRenderer.invoke('daybook:deleteRecordHard', table, id),
-  saveRemoteBatch: (changes: unknown, clearDirtyKeys: string[]) =>
-    ipcRenderer.invoke('daybook:saveRemoteBatch', changes, clearDirtyKeys),
+  saveRemoteBatch: (
+    changes: unknown,
+    clearDirtyKeys: string[],
+    pushedUpdatedAt?: Record<string, string>,
+  ) => ipcRenderer.invoke('daybook:saveRemoteBatch', changes, clearDirtyKeys, pushedUpdatedAt),
   replaceAllData: (data: unknown, markAllDirty: boolean) =>
     ipcRenderer.invoke('daybook:replaceAllData', data, markAllDirty),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('daybook:saveSettings', settings),

@@ -248,4 +248,89 @@ describe('v3 full backup bundle & forceFullPush disaster rescue', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('runFullSync passes pushedUpdatedAt so in-flight typing edits are never rolled back by echoed pull', async () => {
+    const pushedItem: Item = {
+      ...makeMockItem('item_typing', '写了一半的标题'),
+      updatedAt: '2026-12-16T10:00:00.000Z',
+    };
+    const snapshot: LocalSnapshot = {
+      statuses: DEFAULT_STATUSES,
+      areas: DEFAULT_AREAS,
+      projects: [],
+      items: [pushedItem],
+      subtasks: [],
+      completionLogs: [],
+      attachments: [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        syncServerUrl: 'https://veriday.daoyaotu.cn',
+        syncAuthToken: 'secret',
+        lastServerSeq: 10,
+      },
+      dirtyKeys: ['items:item_typing'],
+      seeded: true,
+    };
+
+    let capturedClearKeys: string[] = [];
+    let capturedPushedAt: Record<string, string> | undefined;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'POST' && url.endsWith('/api/sync/push')) {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 11,
+            appliedCount: 1,
+            conflictItemIds: [],
+            serverTime: '2026-12-16T10:00:00.500Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.includes('/api/sync/pull')) {
+        // Server echoes back the older pushedItem because seq increased from 10 to 11
+        return new Response(
+          JSON.stringify({
+            latestSeq: 11,
+            serverTime: '2026-12-16T10:00:00.500Z',
+            changes: {
+              statuses: [],
+              areas: [],
+              projects: [],
+              items: [pushedItem],
+              subtasks: [],
+              completionLogs: [],
+              attachments: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const adapter: Partial<StorageAdapter> = {
+        getBlob: async () => null,
+        saveRecord: async () => {},
+        saveRemoteBatch: async (_changes, clearDirtyKeys = [], pushedUpdatedAt) => {
+          capturedClearKeys = clearDirtyKeys;
+          capturedPushedAt = pushedUpdatedAt;
+        },
+        saveSettings: async () => {},
+      };
+
+      const res = await runFullSync(adapter as StorageAdapter, snapshot);
+      expect(res.ok).toBe(true);
+      expect(capturedClearKeys).toEqual(['items:item_typing']);
+      expect(capturedPushedAt).toEqual({
+        'items:item_typing': '2026-12-16T10:00:00.000Z',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

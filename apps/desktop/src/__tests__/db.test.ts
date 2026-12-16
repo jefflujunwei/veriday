@@ -281,4 +281,68 @@ describe('DesktopLocalStore (Windows native SQLite + blob cache)', () => {
       dst.close();
     }
   });
+
+  it('saveRemoteBatch protects newer local edits from being rolled back by stale echoed sync pull', () => {
+    const dir = makeTempDir();
+    const store = new DesktopLocalStore(dir);
+    try {
+      // User was typing and edited the item locally at T2 while a sync carrying T1 was in flight
+      store.saveRecord(
+        'items',
+        {
+          id: 'item_live',
+          title: '删掉错别字后的最新标题',
+          notesMd: '最新正文内容',
+          updatedAt: '2026-12-16T10:00:02.000Z',
+        },
+        true,
+      );
+
+      // Sync completes and tries to clear dirtyKeys for T1 and apply echoed T1 item from server
+      store.saveRemoteBatch(
+        {
+          items: [
+            {
+              id: 'item_live',
+              title: '旧的带错别字的标题',
+              notesMd: '旧正文',
+              updatedAt: '2026-12-16T10:00:01.000Z',
+            },
+          ],
+        },
+        ['items:item_live'],
+        { 'items:item_live': '2026-12-16T10:00:01.000Z' },
+      );
+
+      const snap = store.loadSnapshot() as {
+        items: Array<{ id: string; title: string; notesMd: string }>;
+        dirtyKeys: string[];
+      };
+      const item = snap.items.find((i) => i.id === 'item_live');
+      expect(item?.title).toBe('删掉错别字后的最新标题');
+      expect(item?.notesMd).toBe('最新正文内容');
+      // Key MUST remain dirty so the newer T2 edit gets pushed on the next sync
+      expect(snap.dirtyKeys).toContain('items:item_live');
+
+      // Once T2 itself is pushed, dirtyKeys clears cleanly
+      store.saveRemoteBatch(
+        {
+          items: [
+            {
+              id: 'item_live',
+              title: '删掉错别字后的最新标题',
+              notesMd: '最新正文内容',
+              updatedAt: '2026-12-16T10:00:02.000Z',
+            },
+          ],
+        },
+        ['items:item_live'],
+        { 'items:item_live': '2026-12-16T10:00:02.000Z' },
+      );
+      const snapAfter = store.loadSnapshot() as { dirtyKeys: string[] };
+      expect(snapAfter.dirtyKeys).not.toContain('items:item_live');
+    } finally {
+      store.close();
+    }
+  });
 });

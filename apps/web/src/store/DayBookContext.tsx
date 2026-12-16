@@ -479,6 +479,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [settings.themeMode]);
 
   const applySnapshot = useCallback((snap: LocalSnapshot) => {
+    snapshotRef.current = snap;
     setStatuses(snap.statuses.length ? snap.statuses : DEFAULT_STATUSES);
     setAreas(snap.areas.length ? snap.areas : DEFAULT_AREAS);
     setProjects(snap.projects ?? []);
@@ -571,14 +572,24 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const updatedSnap = await adapter.loadSnapshot();
         applySnapshot(updatedSnap);
         if (res.ok) {
-          setSyncState('synced');
-          setSyncMessage(
-            options?.forceFullPush
-              ? `全量推送完成（${res.pushedCount} 条记录，${res.uploadedBlobs} 个附件）`
-              : res.conflictItemIds.length > 0
-                ? `已同步（${res.conflictItemIds.length} 条备注冲突已自动保留双版本）`
-                : '双端已同步',
-          );
+          if (updatedSnap.dirtyKeys.length > 0) {
+            // Local edits happened while this sync round-trip was in flight; schedule another push
+            setSyncState('offline');
+            setSyncMessage(`待同步 ${updatedSnap.dirtyKeys.length} 项`);
+            if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = window.setTimeout(() => {
+              void triggerSyncNow();
+            }, 1500);
+          } else {
+            setSyncState('synced');
+            setSyncMessage(
+              options?.forceFullPush
+                ? `全量推送完成（${res.pushedCount} 条记录，${res.uploadedBlobs} 个附件）`
+                : res.conflictItemIds.length > 0
+                  ? `已同步（${res.conflictItemIds.length} 条备注冲突已自动保留双版本）`
+                  : '双端已同步',
+            );
+          }
         } else {
           setSyncState(navigator.onLine ? 'error' : 'offline');
           setSyncMessage(res.error ?? '同步失败');
@@ -601,7 +612,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => {
       void triggerSyncNow();
-    }, 1500);
+    }, 2500);
   }, [triggerSyncNow]);
 
   useEffect(() => {
@@ -1738,6 +1749,13 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: now,
         archivedAt: nextArchivedAt,
         deletedAt: null,
+      };
+      // Update snapshotRef synchronously so rapid edits never overwrite each other
+      snapshotRef.current = {
+        ...snapshotRef.current,
+        projects: existing
+          ? snapshotRef.current.projects.map((p) => (p.id === next.id ? next : p))
+          : [...snapshotRef.current.projects, next],
       };
       setProjects((prev) =>
         existing ? prev.map((p) => (p.id === next.id ? next : p)) : [...prev, next],

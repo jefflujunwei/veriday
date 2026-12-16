@@ -274,8 +274,9 @@ function setupIpc(): void {
       _e,
       changes: Record<string, Array<Record<string, unknown> & { id: string }>>,
       clearDirtyKeys: string[],
+      pushedUpdatedAt?: Record<string, string>,
     ) => {
-      store!.saveRemoteBatch(changes, clearDirtyKeys);
+      store!.saveRemoteBatch(changes, clearDirtyKeys, pushedUpdatedAt);
     },
   );
   ipcMain.handle(

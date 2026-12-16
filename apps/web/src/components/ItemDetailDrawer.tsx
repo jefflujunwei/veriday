@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -102,27 +102,189 @@ export const ItemDetailDrawer: React.FC = () => {
   const [recordingMemo, setRecordingMemo] = useState(false);
   const [snippetOpen, setSnippetOpen] = useState(false);
   const [snippetText, setSnippetText] = useState('');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [assigneeDraft, setAssigneeDraft] = useState('');
+  const [hasPendingTextEdit, setHasPendingTextEdit] = useState(false);
+  const [notesPending, setNotesPending] = useState(false);
+
   const drawerRef = useRef<HTMLElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const memoRecorderRef = useRef<CrossPlatformVoiceRecorder | null>(null);
+  const activeItemIdRef = useRef<string | null>(null);
+  const titleDraftRef = useRef<string>('');
+  const assigneeDraftRef = useRef<string>('');
+  const titleDirtyRef = useRef(false);
+  const assigneeDirtyRef = useRef(false);
+  const titleComposingRef = useRef(false);
+  const assigneeComposingRef = useRef(false);
+  const titleFocusedRef = useRef(false);
+  const assigneeFocusedRef = useRef(false);
+  const titleTimerRef = useRef<number | null>(null);
+  const assigneeTimerRef = useRef<number | null>(null);
+  const flushNotesRef = useRef<(() => string) | null>(null);
+  const updateItemRef = useRef(updateItem);
+  updateItemRef.current = updateItem;
 
+  const syncPendingIndicator = useCallback(() => {
+    setHasPendingTextEdit(titleDirtyRef.current || assigneeDirtyRef.current);
+  }, []);
+
+  const flushBufferedFields = useCallback(
+    (targetItemId?: string | null) => {
+      const id = targetItemId ?? activeItemIdRef.current;
+      if (titleTimerRef.current !== null) {
+        window.clearTimeout(titleTimerRef.current);
+        titleTimerRef.current = null;
+      }
+      if (assigneeTimerRef.current !== null) {
+        window.clearTimeout(assigneeTimerRef.current);
+        assigneeTimerRef.current = null;
+      }
+      flushNotesRef.current?.();
+      if (!id) {
+        titleDirtyRef.current = false;
+        assigneeDirtyRef.current = false;
+        syncPendingIndicator();
+        return;
+      }
+      const patch: { title?: string; assignee?: string | null } = {};
+      let changed = false;
+      if (titleDirtyRef.current) {
+        patch.title = titleDraftRef.current;
+        titleDirtyRef.current = false;
+        changed = true;
+      }
+      if (assigneeDirtyRef.current) {
+        patch.assignee = assigneeDraftRef.current || null;
+        assigneeDirtyRef.current = false;
+        changed = true;
+      }
+      syncPendingIndicator();
+      if (changed) {
+        void updateItemRef.current(id, patch);
+      }
+    },
+    [syncPendingIndicator],
+  );
+
+  const scheduleTitleCommit = useCallback(
+    (id: string, nextTitle: string) => {
+      titleDraftRef.current = nextTitle;
+      titleDirtyRef.current = true;
+      syncPendingIndicator();
+      if (titleTimerRef.current !== null) window.clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = window.setTimeout(() => {
+        titleTimerRef.current = null;
+        if (titleComposingRef.current || activeItemIdRef.current !== id) return;
+        const val = titleDraftRef.current;
+        titleDirtyRef.current = false;
+        syncPendingIndicator();
+        void updateItemRef.current(id, { title: val });
+      }, 320);
+    },
+    [syncPendingIndicator],
+  );
+
+  const scheduleAssigneeCommit = useCallback(
+    (id: string, nextAssignee: string) => {
+      assigneeDraftRef.current = nextAssignee;
+      assigneeDirtyRef.current = true;
+      syncPendingIndicator();
+      if (assigneeTimerRef.current !== null) window.clearTimeout(assigneeTimerRef.current);
+      assigneeTimerRef.current = window.setTimeout(() => {
+        assigneeTimerRef.current = null;
+        if (assigneeComposingRef.current || activeItemIdRef.current !== id) return;
+        const val = assigneeDraftRef.current;
+        assigneeDirtyRef.current = false;
+        syncPendingIndicator();
+        void updateItemRef.current(id, { assignee: val || null });
+      }, 320);
+    },
+    [syncPendingIndicator],
+  );
+
+  const handleCloseDrawer = useCallback(() => {
+    flushBufferedFields();
+    void closeItemDrawer();
+  }, [closeItemDrawer, flushBufferedFields]);
+
+  // Reset local drafts when switching items (flushing the previous item first)
   useEffect(() => {
-    if (!item) return;
+    const prevId = activeItemIdRef.current;
+    const nextId = item?.id ?? null;
+    if (prevId && prevId !== nextId) {
+      flushBufferedFields(prevId);
+    }
+    activeItemIdRef.current = nextId;
+    titleDirtyRef.current = false;
+    assigneeDirtyRef.current = false;
+    titleComposingRef.current = false;
+    assigneeComposingRef.current = false;
+    setHasPendingTextEdit(false);
+    setNotesPending(false);
+
+    if (!item) {
+      setTitleDraft('');
+      setAssigneeDraft('');
+      titleDraftRef.current = '';
+      assigneeDraftRef.current = '';
+      return;
+    }
+
+    setTitleDraft(item.title);
+    setAssigneeDraft(item.assignee ?? '');
+    titleDraftRef.current = item.title;
+    assigneeDraftRef.current = item.assignee ?? '';
     setShowRecurrence(Boolean(item.recurrence));
     setCreatingProject(false);
     if (!item.title) {
       window.setTimeout(() => titleInputRef.current?.focus(), 40);
     }
-  }, [item?.id]);
+  }, [item?.id, flushBufferedFields]);
+
+  // Sync external updates (e.g. remote sync) into inputs ONLY when user is not editing them
+  useEffect(() => {
+    if (!item) return;
+    if (!titleDirtyRef.current && !titleComposingRef.current && !titleFocusedRef.current) {
+      if (item.title !== titleDraftRef.current) {
+        titleDraftRef.current = item.title;
+        setTitleDraft(item.title);
+      }
+    }
+    const nextAssignee = item.assignee ?? '';
+    if (!assigneeDirtyRef.current && !assigneeComposingRef.current && !assigneeFocusedRef.current) {
+      if (nextAssignee !== assigneeDraftRef.current) {
+        assigneeDraftRef.current = nextAssignee;
+        setAssigneeDraft(nextAssignee);
+      }
+    }
+  }, [item?.id, item?.title, item?.assignee]);
+
+  // Flush buffered title/assignee/notes before hiding/closing tab or unmounting
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flushBufferedFields();
+      }
+    };
+    const onPageHide = () => flushBufferedFields();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onPageHide);
+      flushBufferedFields();
+    };
+  }, [flushBufferedFields]);
 
   // Escape key or clicking back anywhere on the main workspace auto-saves and closes the drawer
   useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !lightboxUrl) {
-        void closeItemDrawer();
+        handleCloseDrawer();
       }
     };
     const onMouseDown = (e: MouseEvent) => {
@@ -134,7 +296,7 @@ export const ItemDetailDrawer: React.FC = () => {
       const cardEl = target.closest?.('[data-item-card]') as HTMLElement | null;
       const currentCardKey = `${item.id}::${selectedOccurrenceDate ?? ''}`;
       if (cardEl && cardEl.dataset.itemCard !== currentCardKey) return;
-      void closeItemDrawer();
+      handleCloseDrawer();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onMouseDown);
@@ -142,7 +304,7 @@ export const ItemDetailDrawer: React.FC = () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onMouseDown);
     };
-  }, [item, selectedOccurrenceDate, lightboxUrl, closeItemDrawer]);
+  }, [item, selectedOccurrenceDate, lightboxUrl, handleCloseDrawer]);
 
   const itemAttachments = item
     ? attachments.filter((a) => !a.deletedAt && a.itemId === item.id)
@@ -236,6 +398,8 @@ export const ItemDetailDrawer: React.FC = () => {
   const handleAppendSnippet = async () => {
     const clean = snippetText.trim();
     if (!clean) return;
+    // Flush any in-flight local notes first so we append onto the latest user-typed text
+    const latestNotes = flushNotesRef.current?.() ?? item.notesMd;
     const stamp = new Date().toLocaleString('zh-CN', {
       month: 'numeric',
       day: 'numeric',
@@ -248,7 +412,7 @@ export const ItemDetailDrawer: React.FC = () => {
       .map((line) => `> ${line}`)
       .join('\n');
     const block = `**💬 关联笔记 / 问答（${stamp}）**\n${quoted}`;
-    const nextNotes = item.notesMd.trim() ? `${item.notesMd.trim()}\n\n${block}` : block;
+    const nextNotes = latestNotes.trim() ? `${latestNotes.trim()}\n\n${block}` : block;
     await updateItem(item.id, { notesMd: nextNotes });
     setSnippetText('');
     setSnippetOpen(false);
@@ -281,7 +445,7 @@ export const ItemDetailDrawer: React.FC = () => {
       {/* Mobile-only dim backdrop; Desktop keeps calendar visible side-by-side (Notion Side-Peek) */}
       <div
         className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] lg:hidden"
-        onClick={() => void closeItemDrawer()}
+        onClick={handleCloseDrawer}
       />
 
       <aside
@@ -300,7 +464,7 @@ export const ItemDetailDrawer: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void closeItemDrawer()}
+              onClick={handleCloseDrawer}
               className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition"
               title="收起侧边抽屉 (Esc)"
             >
@@ -315,15 +479,17 @@ export const ItemDetailDrawer: React.FC = () => {
             >
               {saveStatus === 'error'
                 ? '本地保存失败，请检查浏览器存储权限'
-                : saveStatus === 'saving'
-                  ? '正在保存...'
-                  : syncState === 'syncing'
-                    ? '已存本地 · 正在同步云端...'
-                    : isDraftOpen && !item.title.trim()
-                      ? '输入即自动保存 · 返回主界面自动丢弃空白'
-                      : settings.syncServerUrl.trim() && syncState === 'synced'
-                        ? '✓ 已自动保存并同步云端'
-                        : '✓ 已自动保存至本机 · 点主界面自动收起'}
+                : hasPendingTextEdit || notesPending
+                  ? '编辑中（停顿片刻自动保存）...'
+                  : saveStatus === 'saving'
+                    ? '正在保存...'
+                    : syncState === 'syncing'
+                      ? '已存本地 · 正在同步云端...'
+                      : isDraftOpen && !titleDraft.trim()
+                        ? '停顿自动保存 · 返回主界面自动丢弃空白'
+                        : settings.syncServerUrl.trim() && syncState === 'synced'
+                          ? '✓ 已自动保存并同步云端'
+                          : '✓ 已自动保存至本机 · 点主界面自动收起'}
             </span>
           </div>
 
@@ -364,14 +530,45 @@ export const ItemDetailDrawer: React.FC = () => {
 
         {/* Scrollable Notion-style Side-Peek body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          {/* Large bold Title (auto-saved on every keystroke) */}
+          {/* Large bold Title (IME-safe local draft, debounced auto-save) */}
           <input
             ref={titleInputRef}
             type="text"
-            value={item.title}
-            onChange={(e) => void updateItem(item.id, { title: e.target.value })}
+            value={titleDraft}
+            onFocus={() => {
+              titleFocusedRef.current = true;
+            }}
+            onCompositionStart={() => {
+              titleComposingRef.current = true;
+              if (titleTimerRef.current !== null) {
+                window.clearTimeout(titleTimerRef.current);
+                titleTimerRef.current = null;
+              }
+            }}
+            onCompositionEnd={(e) => {
+              titleComposingRef.current = false;
+              const val = e.currentTarget.value;
+              setTitleDraft(val);
+              scheduleTitleCommit(item.id, val);
+            }}
+            onChange={(e) => {
+              const val = e.target.value;
+              setTitleDraft(val);
+              titleDraftRef.current = val;
+              if (titleComposingRef.current) {
+                titleDirtyRef.current = true;
+                syncPendingIndicator();
+                return;
+              }
+              scheduleTitleCommit(item.id, val);
+            }}
+            onBlur={() => {
+              titleFocusedRef.current = false;
+              titleComposingRef.current = false;
+              flushBufferedFields(item.id);
+            }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && item.title.trim()) {
+              if (e.key === 'Enter' && !titleComposingRef.current && titleDraft.trim()) {
                 (e.target as HTMLInputElement).blur();
               }
             }}
@@ -567,13 +764,42 @@ export const ItemDetailDrawer: React.FC = () => {
                 <input
                   type="text"
                   list="drawer-assignee-list"
-                  value={item.assignee ?? ''}
-                  onChange={(e) =>
-                    void updateItem(item.id, { assignee: e.target.value || null })
-                  }
+                  value={assigneeDraft}
+                  onFocus={() => {
+                    assigneeFocusedRef.current = true;
+                  }}
+                  onCompositionStart={() => {
+                    assigneeComposingRef.current = true;
+                    if (assigneeTimerRef.current !== null) {
+                      window.clearTimeout(assigneeTimerRef.current);
+                      assigneeTimerRef.current = null;
+                    }
+                  }}
+                  onCompositionEnd={(e) => {
+                    assigneeComposingRef.current = false;
+                    const val = e.currentTarget.value;
+                    setAssigneeDraft(val);
+                    scheduleAssigneeCommit(item.id, val);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAssigneeDraft(val);
+                    assigneeDraftRef.current = val;
+                    if (assigneeComposingRef.current) {
+                      assigneeDirtyRef.current = true;
+                      syncPendingIndicator();
+                      return;
+                    }
+                    scheduleAssigneeCommit(item.id, val);
+                  }}
+                  onBlur={() => {
+                    assigneeFocusedRef.current = false;
+                    assigneeComposingRef.current = false;
+                    flushBufferedFields(item.id);
+                  }}
                   placeholder="留空为本人，填写人名便于盯进度"
                   className={`flex-1 rounded-xl border px-2.5 py-1.5 text-xs focus:outline-none ${
-                    isDelegatedStatus || item.assignee
+                    isDelegatedStatus || assigneeDraft
                       ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)]/50 text-[var(--ink-primary)]'
                       : 'border-[var(--border-warm)] bg-[var(--bg-paper)] text-[var(--ink-primary)]'
                   }`}
@@ -774,6 +1000,8 @@ export const ItemDetailDrawer: React.FC = () => {
               key={item.id}
               value={item.notesMd}
               onChange={(md) => void updateItem(item.id, { notesMd: md })}
+              onDirtyChange={setNotesPending}
+              flushRef={flushNotesRef}
               placeholder="直接写作或粘贴 Markdown（标题、加粗、清单、表格、代码块即刻所见即所得）..."
               minHeightClass="min-h-[160px]"
               onPasteFiles={(files) => void handleFiles(files)}

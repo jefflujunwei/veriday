@@ -5,6 +5,19 @@
 
 ---
 
+## [0.5.6] - 2026-12-16
+
+### 彻底解决新建/编辑任务与正文时的打字卡顿及偶发文字回退
+- **本地草稿缓冲 + 中文输入法（IME）安全防抖落盘（`ItemDetailDrawer.tsx`、`MarkdownEditor.tsx`、`AreasProjectsView.tsx`）**：
+  - 任务标题、交办人、项目名称及 TipTap 所见即所得 Markdown 正文全部改为组件内局部草稿缓冲，打字、选词、连续退格改错别字不再逐键触发全量 React 重绘、JSON→Markdown 序列化与 IndexedDB/SQLite 写入；
+  - 完整监听 `compositionstart` / `compositionend` 中文拼音输入法合成态，输入法拼写期间零干扰、绝不吞字或跳光标；停顿片刻（标题 ~320ms / 正文 ~450ms）自动落盘，且在失焦、收起抽屉、切换任务、切源码模式或切后台/关页时同步立即刷盘，确保不丢一字；
+  - 编辑器处于聚焦或本地有未提交草稿期间，屏蔽外部 props 回写覆盖输入内容。
+- **修复云端同步竞态导致的文字回退（`syncEngine.ts`、`adapter.ts`、`apps/desktop/src/db.ts`、`DayBookContext.tsx`）**：
+  - `runFullSync` 推送变更时记录每条记录的 `pushedUpdatedAt`，`saveRemoteBatch`（Web IndexedDB 与桌面端 SQLite 双端同步修复）按时间戳逐条校验：若用户在同步往返途中又继续修改了同一条任务，严禁清除其 `dirtyKeys`、严禁被服务端回声的旧快照覆盖，并在同步结束后自动重新调度把最新改动补推到 VPS/局域网主机；
+  - 适当放宽自动同步防抖窗口至 `2.5s`，减少连续编辑期间的高频网络同步打断。
+
+---
+
 ## [0.5.5] - 2026-12-16
 
 ### 日历卡片交互升级：支持按住左键拖拽的同时滚动鼠标滚轮跨周 / 跨月

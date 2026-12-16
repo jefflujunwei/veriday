@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -34,7 +34,11 @@ interface MarkdownEditorProps {
   placeholder?: string;
   minHeightClass?: string;
   compact?: boolean;
+  debounceMs?: number;
   onPasteFiles?: (files: File[]) => void;
+  onDirtyChange?: (hasPendingSave: boolean) => void;
+  /** Optional ref that parent can call synchronously before closing drawer/switching items; returns latest flushed markdown */
+  flushRef?: React.MutableRefObject<(() => string) | null>;
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
@@ -43,14 +47,104 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   placeholder = '输入内容，或直接粘贴 Markdown（标题、清单、表格、代码块将自动所见即所得呈现）...',
   minHeightClass = 'min-h-[140px]',
   compact = false,
+  debounceMs = 450,
   onPasteFiles,
+  onDirtyChange,
+  flushRef,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState(value);
   const lastEmittedRef = useRef<string>(value);
+  const pendingMdRef = useRef<string | null>(null);
+  const dirtyFlagRef = useRef(false);
+  const flushTimerRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
+  const isFocusedRef = useRef(false);
   const onChangeRef = useRef(onChange);
   const onPasteFilesRef = useRef(onPasteFiles);
+  const onDirtyChangeRef = useRef(onDirtyChange);
   onChangeRef.current = onChange;
   onPasteFilesRef.current = onPasteFiles;
+  onDirtyChangeRef.current = onDirtyChange;
+
+  const setPendingState = useCallback((pending: boolean) => {
+    if (dirtyFlagRef.current !== pending) {
+      dirtyFlagRef.current = pending;
+      onDirtyChangeRef.current?.(pending);
+    }
+  }, []);
+
+  const clearFlushTimer = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPending = useCallback(() => {
+    clearFlushTimer();
+    let mdToEmit = pendingMdRef.current;
+    // If TipTap was updated recently and still waiting for serialization, serialize now
+    if (mdToEmit === null && dirtyFlagRef.current && !sourceMode && editorRef.current) {
+      mdToEmit = tiptapJsonToMarkdown(editorRef.current.getJSON());
+    }
+    pendingMdRef.current = null;
+    setPendingState(false);
+    if (mdToEmit !== null && mdToEmit !== lastEmittedRef.current) {
+      lastEmittedRef.current = mdToEmit;
+      onChangeRef.current(mdToEmit);
+      return mdToEmit;
+    }
+    return lastEmittedRef.current;
+  }, [clearFlushTimer, setPendingState, sourceMode]);
+
+  useEffect(() => {
+    if (!flushRef) return;
+    flushRef.current = flushPending;
+    return () => {
+      if (flushRef.current === flushPending) {
+        flushRef.current = null;
+      }
+    };
+  }, [flushPending, flushRef]);
+
+  const scheduleWysiwygFlush = useCallback(() => {
+    setPendingState(true);
+    clearFlushTimer();
+    flushTimerRef.current = window.setTimeout(() => {
+      flushTimerRef.current = null;
+      if (isComposingRef.current) return;
+      const ed = editorRef.current;
+      if (!ed) return;
+      const md = tiptapJsonToMarkdown(ed.getJSON());
+      pendingMdRef.current = null;
+      setPendingState(false);
+      if (md !== lastEmittedRef.current) {
+        lastEmittedRef.current = md;
+        onChangeRef.current(md);
+      }
+    }, debounceMs);
+  }, [clearFlushTimer, debounceMs, setPendingState]);
+
+  const scheduleSourceFlush = useCallback(
+    (nextText: string) => {
+      pendingMdRef.current = nextText;
+      setPendingState(true);
+      clearFlushTimer();
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        if (isComposingRef.current) return;
+        const md = pendingMdRef.current;
+        pendingMdRef.current = null;
+        setPendingState(false);
+        if (md !== null && md !== lastEmittedRef.current) {
+          lastEmittedRef.current = md;
+          onChangeRef.current(md);
+        }
+      }, debounceMs);
+    },
+    [clearFlushTimer, debounceMs, setPendingState],
+  );
 
   const editor = useEditor({
     extensions: [
@@ -81,6 +175,28 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           compact ? 'px-3 py-2 text-xs' : 'px-3.5 py-3 text-sm'
         }`,
       },
+      handleDOMEvents: {
+        compositionstart: () => {
+          isComposingRef.current = true;
+          clearFlushTimer();
+          return false;
+        },
+        compositionend: () => {
+          isComposingRef.current = false;
+          scheduleWysiwygFlush();
+          return false;
+        },
+        focus: () => {
+          isFocusedRef.current = true;
+          return false;
+        },
+        blur: () => {
+          isFocusedRef.current = false;
+          isComposingRef.current = false;
+          flushPending();
+          return false;
+        },
+      },
       handlePaste: (view, event) => {
         const dt = event.clipboardData;
         if (!dt) return false;
@@ -109,30 +225,62 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         return false;
       },
     },
-    onUpdate: ({ editor: ed }) => {
-      const md = tiptapJsonToMarkdown(ed.getJSON());
-      lastEmittedRef.current = md;
-      onChangeRef.current(md);
+    onUpdate: () => {
+      // Do NOT serialize JSON->Markdown or invoke React/IndexedDB save on every single keystroke;
+      // wait for a brief pause (and never during Chinese IME composition) so typing stays 60fps.
+      if (isComposingRef.current) {
+        setPendingState(true);
+        return;
+      }
+      scheduleWysiwygFlush();
     },
   });
 
   const editorRef = useRef(editor);
   editorRef.current = editor;
 
-  // Sync external value changes (e.g. switching items, remote sync, or leaving source mode)
+  // Flush any buffered edits when the tab hides or before the editor unmounts (e.g. closing drawer)
   useEffect(() => {
-    if (!editor || sourceMode) return;
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPending();
+      }
+    };
+    const onPageHide = () => flushPending();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onPageHide);
+      flushPending();
+    };
+  }, [flushPending]);
+
+  // Sync external value changes ONLY when user is NOT actively typing/composing or holding unsaved local text
+  useEffect(() => {
     if (value === lastEmittedRef.current) return;
+    if (dirtyFlagRef.current || isComposingRef.current || isFocusedRef.current) return;
     lastEmittedRef.current = value;
-    editor.commands.setContent(markdownToTipTapHtml(value), { emitUpdate: false });
+    setSourceDraft(value);
+    if (!sourceMode && editor) {
+      editor.commands.setContent(markdownToTipTapHtml(value), { emitUpdate: false });
+    }
   }, [editor, sourceMode, value]);
 
   const toggleSourceMode = () => {
-    if (sourceMode && editor) {
-      lastEmittedRef.current = value;
-      editor.commands.setContent(markdownToTipTapHtml(value), { emitUpdate: false });
+    flushPending();
+    if (sourceMode) {
+      const nextMd = lastEmittedRef.current;
+      if (editor) {
+        editor.commands.setContent(markdownToTipTapHtml(nextMd), { emitUpdate: false });
+      }
+      setSourceMode(false);
+    } else {
+      const currentMd = editor ? tiptapJsonToMarkdown(editor.getJSON()) : lastEmittedRef.current;
+      lastEmittedRef.current = currentMd;
+      setSourceDraft(currentMd);
+      setSourceMode(true);
     }
-    setSourceMode((v) => !v);
   };
 
   const toolBtn = (
@@ -283,10 +431,34 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       {sourceMode ? (
         <textarea
           rows={compact ? 4 : 7}
-          value={value}
+          value={sourceDraft}
+          onFocus={() => {
+            isFocusedRef.current = true;
+          }}
+          onBlur={() => {
+            isFocusedRef.current = false;
+            isComposingRef.current = false;
+            flushPending();
+          }}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+            clearFlushTimer();
+          }}
+          onCompositionEnd={(e) => {
+            isComposingRef.current = false;
+            const next = e.currentTarget.value;
+            setSourceDraft(next);
+            scheduleSourceFlush(next);
+          }}
           onChange={(e) => {
-            lastEmittedRef.current = e.target.value;
-            onChange(e.target.value);
+            const next = e.target.value;
+            setSourceDraft(next);
+            if (isComposingRef.current) {
+              pendingMdRef.current = next;
+              setPendingState(true);
+              return;
+            }
+            scheduleSourceFlush(next);
           }}
           placeholder={placeholder}
           className={`w-full bg-transparent font-mono leading-relaxed text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none ${

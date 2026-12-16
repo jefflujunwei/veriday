@@ -106,7 +106,11 @@ export interface StorageAdapter {
     markDirty?: boolean,
   ): Promise<void>;
   deleteRecordHard?(table: SyncTableName, id: string): Promise<void>;
-  saveRemoteBatch(changes: Partial<SyncChangeset>, clearDirtyKeys?: string[]): Promise<void>;
+  saveRemoteBatch(
+    changes: Partial<SyncChangeset>,
+    clearDirtyKeys?: string[],
+    pushedUpdatedAt?: Record<string, string>,
+  ): Promise<void>;
   replaceAllData(data: SyncChangeset, markAllDirty?: boolean): Promise<void>;
   saveSettings(settings: AppSettings): Promise<void>;
   markSeeded(): Promise<void>;
@@ -181,7 +185,11 @@ export interface DesktopBridge {
   loadSnapshot: () => Promise<LocalSnapshot>;
   saveRecord: (table: SyncTableName, record: unknown, markDirty: boolean) => Promise<void>;
   deleteRecordHard?: (table: SyncTableName, id: string) => Promise<void>;
-  saveRemoteBatch: (changes: Partial<SyncChangeset>, clearDirtyKeys: string[]) => Promise<void>;
+  saveRemoteBatch: (
+    changes: Partial<SyncChangeset>,
+    clearDirtyKeys: string[],
+    pushedUpdatedAt?: Record<string, string>,
+  ) => Promise<void>;
   replaceAllData: (data: SyncChangeset, markAllDirty: boolean) => Promise<void>;
   saveSettings: (settings: AppSettings) => Promise<void>;
   markSeeded: () => Promise<void>;
@@ -369,8 +377,12 @@ class ElectronStorageAdapter implements StorageAdapter {
     await this.bridge.deleteRecordHard?.(table, id);
   }
 
-  async saveRemoteBatch(changes: Partial<SyncChangeset>, clearDirtyKeys: string[] = []): Promise<void> {
-    await this.bridge.saveRemoteBatch(changes, clearDirtyKeys);
+  async saveRemoteBatch(
+    changes: Partial<SyncChangeset>,
+    clearDirtyKeys: string[] = [],
+    pushedUpdatedAt: Record<string, string> = {},
+  ): Promise<void> {
+    await this.bridge.saveRemoteBatch(changes, clearDirtyKeys, pushedUpdatedAt);
   }
 
   async replaceAllData(data: SyncChangeset, markAllDirty = true): Promise<void> {
@@ -574,7 +586,11 @@ class IndexedDBStorageAdapter implements StorageAdapter {
     });
   }
 
-  async saveRemoteBatch(changes: Partial<SyncChangeset>, clearDirtyKeys: string[] = []): Promise<void> {
+  async saveRemoteBatch(
+    changes: Partial<SyncChangeset>,
+    clearDirtyKeys: string[] = [],
+    pushedUpdatedAt: Record<string, string> = {},
+  ): Promise<void> {
     const db = this.getDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction([...ALL_TABLES, 'meta'], 'readwrite');
@@ -583,26 +599,81 @@ class IndexedDBStorageAdapter implements StorageAdapter {
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
 
       const metaStore = tx.objectStore('meta');
-      const getReq = metaStore.get('dirtyKeys');
-      getReq.onsuccess = () => {
-        const dirtyRow = getReq.result as { key: string; value: string[] } | undefined;
-        const removeSet = new Set(clearDirtyKeys);
-        const remaining = (dirtyRow?.value ?? []).filter((k) => !removeSet.has(k));
-        if (clearDirtyKeys.length > 0) {
-          metaStore.put({ key: 'dirtyKeys', value: remaining });
-        }
-        // Protect any locally-edited records created while this sync request was in flight
-        const stillDirtySet = new Set(remaining);
+      const getDirtyReq = metaStore.get('dirtyKeys');
+      getDirtyReq.onsuccess = () => {
+        const dirtyRow = getDirtyReq.result as { key: string; value: string[] } | undefined;
+        const currentDirty = dirtyRow?.value ?? [];
+        const clearSet = new Set(clearDirtyKeys);
+
+        // Read existing local records for every key that is either being cleared or incoming from remote,
+        // so we NEVER clear dirty or overwrite a record that was edited locally while sync was in flight.
+        const keysToInspect = new Set<string>();
+        for (const k of clearSet) keysToInspect.add(k);
         for (const table of ALL_TABLES) {
           const list = changes[table] as Array<{ id: string }> | undefined;
-          if (list && list.length > 0) {
-            const store = tx.objectStore(table);
-            for (const rec of list) {
-              if (!stillDirtySet.has(`${table}:${rec.id}`)) {
-                store.put(rec);
-              }
+          if (!list) continue;
+          for (const rec of list) {
+            keysToInspect.add(`${table}:${rec.id}`);
+          }
+        }
+
+        const localByKey = new Map<string, { id: string; updatedAt?: string } | undefined>();
+        const inspectList = Array.from(keysToInspect);
+
+        const applyAfterInspect = () => {
+          const stillDirty = new Set<string>();
+          for (const key of currentDirty) {
+            if (!clearSet.has(key)) {
+              stillDirty.add(key);
+              continue;
+            }
+            const pushedAt = pushedUpdatedAt[key];
+            const localRec = localByKey.get(key);
+            // Keep dirty if local record was updated again AFTER the version we pushed
+            if (pushedAt && localRec?.updatedAt && localRec.updatedAt > pushedAt) {
+              stillDirty.add(key);
             }
           }
+
+          if (clearDirtyKeys.length > 0) {
+            metaStore.put({ key: 'dirtyKeys', value: Array.from(stillDirty) });
+          }
+
+          for (const table of ALL_TABLES) {
+            const list = changes[table] as Array<{ id: string; updatedAt?: string }> | undefined;
+            if (!list || list.length === 0) continue;
+            const store = tx.objectStore(table);
+            for (const rec of list) {
+              const key = `${table}:${rec.id}`;
+              if (stillDirty.has(key)) continue;
+              const localRec = localByKey.get(key);
+              // Never regress a newer local record with an older remote snapshot
+              if (localRec?.updatedAt && rec.updatedAt && localRec.updatedAt > rec.updatedAt) {
+                continue;
+              }
+              store.put(rec);
+            }
+          }
+        };
+
+        if (inspectList.length === 0) {
+          applyAfterInspect();
+          return;
+        }
+
+        let remainingReads = inspectList.length;
+        for (const key of inspectList) {
+          const sep = key.indexOf(':');
+          const table = key.slice(0, sep) as SyncTableName;
+          const id = key.slice(sep + 1);
+          const readReq = tx.objectStore(table).get(id);
+          readReq.onsuccess = () => {
+            localByKey.set(key, readReq.result as { id: string; updatedAt?: string } | undefined);
+            remainingReads -= 1;
+            if (remainingReads === 0) {
+              applyAfterInspect();
+            }
+          };
         }
       };
     });
