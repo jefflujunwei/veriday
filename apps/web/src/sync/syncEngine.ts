@@ -1,6 +1,10 @@
 import type {
   AppSettings,
   Attachment,
+  GoogleCalendarPublicStatus,
+  GoogleCalendarRemoteItem,
+  GoogleCalendarSettings,
+  GoogleCalendarSyncReport,
   SyncChangeset,
   SyncPullResponse,
   SyncPushResponse,
@@ -383,4 +387,95 @@ export async function triggerServerWebhookTest(
     ok: boolean;
     results: Array<{ channelName: string; ok: boolean; error?: string }>;
   };
+}
+
+export async function fetchGoogleCalendarStatus(
+  settings: AppSettings,
+): Promise<GoogleCalendarPublicStatus> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/config`, {
+    headers: authHeaders(settings),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as GoogleCalendarPublicStatus;
+}
+
+export async function saveGoogleCalendarSettings(
+  settings: AppSettings,
+  patch: Partial<GoogleCalendarSettings>,
+): Promise<GoogleCalendarPublicStatus> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/config`, {
+    method: 'PUT',
+    headers: authHeaders(settings, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { status: GoogleCalendarPublicStatus };
+  return data.status;
+}
+
+export async function startGoogleCalendarOAuth(
+  settings: AppSettings,
+): Promise<{ ok: boolean; authUrl?: string; redirectUri?: string; error?: string }> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/oauth/start`, {
+    method: 'POST',
+    headers: authHeaders(settings),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    authUrl?: string;
+    redirectUri?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error ?? `HTTP ${res.status}`);
+  }
+  return { ok: true, authUrl: data.authUrl, redirectUri: data.redirectUri };
+}
+
+export async function listGoogleCalendars(
+  settings: AppSettings,
+): Promise<GoogleCalendarRemoteItem[]> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/calendars`, {
+    headers: authHeaders(settings),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    calendars?: GoogleCalendarRemoteItem[];
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error ?? `HTTP ${res.status}`);
+  }
+  return data.calendars ?? [];
+}
+
+export async function triggerGoogleCalendarSyncNow(
+  settings: AppSettings,
+): Promise<GoogleCalendarSyncReport> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/sync`, {
+    method: 'POST',
+    headers: authHeaders(settings),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as GoogleCalendarSyncReport;
+}
+
+export async function disconnectGoogleCalendar(
+  settings: AppSettings,
+  clearLinks = false,
+): Promise<GoogleCalendarPublicStatus> {
+  const baseUrl = normalizeServerUrl(settings.syncServerUrl);
+  const res = await fetch(`${baseUrl}/api/gcal/disconnect`, {
+    method: 'POST',
+    headers: authHeaders(settings, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ clearLinks }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { status: GoogleCalendarPublicStatus };
+  return data.status;
 }

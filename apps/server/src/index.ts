@@ -13,6 +13,9 @@ const AI_BASE_URL = process.env.AI_BASE_URL ?? '';
 const AI_API_KEY = process.env.AI_API_KEY ?? '';
 const AI_CHAT_MODEL = process.env.AI_CHAT_MODEL ?? '';
 const AI_ASR_MODEL = process.env.AI_ASR_MODEL ?? '';
+const GCAL_CLIENT_ID = process.env.GCAL_CLIENT_ID ?? '';
+const GCAL_CLIENT_SECRET = process.env.GCAL_CLIENT_SECRET ?? '';
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL ?? '';
 
 async function main() {
   if (!AUTH_SECRET && !ALLOW_INSECURE_LOCAL) {
@@ -35,6 +38,14 @@ async function main() {
           asrModel: AI_ASR_MODEL,
         }
       : undefined,
+    gcal:
+      GCAL_CLIENT_ID || GCAL_CLIENT_SECRET || PUBLIC_BASE_URL
+        ? {
+            clientId: GCAL_CLIENT_ID,
+            clientSecret: GCAL_CLIENT_SECRET,
+            publicBaseUrl: PUBLIC_BASE_URL,
+          }
+        : undefined,
   });
 
   const shutdown = async () => {

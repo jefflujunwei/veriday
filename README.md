@@ -1,4 +1,4 @@
-# 派序 veriday `v0.5.6`
+# 派序 veriday `v0.5.7`
 
 <p align="left">
   <img src="./brand/logo/veriday-zh-horizontal-light.svg" alt="派序 veriday — 萌芽对勾矩阵" height="64" />
@@ -23,10 +23,10 @@
 每次迭代准备发新版本时，运行一条命令即可同步更新全部 workspace、前端界面版本号与 Android `versionCode` / `versionName`：
 
 ```powershell
-npm run version:bump -- 0.5.7
+npm run version:bump -- 0.5.8
 git add -A
-git commit -m "chore: release v0.5.7"
-git tag v0.5.7
+git commit -m "chore: release v0.5.8"
+git tag v0.5.8
 git push origin main --tags
 ```
 

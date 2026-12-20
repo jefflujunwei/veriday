@@ -312,3 +312,72 @@ export interface ReviewSummary {
   areaBreakdown: Array<{ areaId: string; name: string; color: string; count: number }>;
   assigneeBreakdown: Array<{ assignee: string; activeCount: number; overdueCount: number }>;
 }
+
+/**
+ * Server-side Google Calendar bidirectional sync configuration (stored on VPS SQLite).
+ */
+export interface GoogleCalendarSettings {
+  enabled: boolean;
+  /** OAuth 2.0 Web Client ID (from Google Cloud Console or VPS env) */
+  clientId: string;
+  /** OAuth 2.0 Web Client Secret (masked as '' when returned via public GET unless updated) */
+  clientSecret: string;
+  /** Public base URL of this Veriday VPS instance, e.g. https://veriday.daoyaotu.cn */
+  publicBaseUrl: string;
+  /** Dedicated secondary calendar ID created/owned by Veriday for pushing pending tasks */
+  dedicatedCalendarId: string;
+  /** Display name of the dedicated secondary calendar (default: '派序 Veriday') */
+  dedicatedCalendarName: string;
+  /** Additional Google Calendar IDs to pull into Veriday (e.g. ['primary']) */
+  pullCalendarIds: string[];
+  /** Sync mode: bidirectional (recommended) or push_only */
+  syncDirection: 'bidirectional' | 'push_only';
+  /** Keep only unfinished tasks in Google Calendar (completed/archived/deleted items are removed) */
+  onlyPending: boolean;
+  /** Rolling horizon (days ahead) for expanding recurring items into Google Calendar */
+  horizonDays: number;
+  /** Background pull interval in minutes */
+  pollIntervalMinutes: number;
+  /** IANA timezone for event date/time alignment */
+  timezone: string;
+  /** Connected Google account email */
+  connectedEmail: string;
+  /** Last successful bidirectional sync timestamp (ISO) */
+  lastSyncedAt: string | null;
+  /** Last error message (empty string when healthy) */
+  lastError: string;
+}
+
+export interface GoogleCalendarRemoteItem {
+  id: string;
+  summary: string;
+  primary?: boolean;
+  accessRole?: string;
+  backgroundColor?: string;
+  timeZone?: string;
+}
+
+export interface GoogleCalendarPublicStatus {
+  settings: Omit<GoogleCalendarSettings, 'clientSecret'> & {
+    hasClientSecret: boolean;
+    envManagedCredentials: boolean;
+  };
+  connected: boolean;
+  redirectUri: string;
+  linkedCount: number;
+  syncing: boolean;
+}
+
+export interface GoogleCalendarSyncReport {
+  ok: boolean;
+  pushedCreated: number;
+  pushedUpdated: number;
+  pushedDeleted: number;
+  pulledCreated: number;
+  pulledUpdated: number;
+  pulledDeleted: number;
+  dedicatedCalendarId?: string;
+  dedicatedCalendarName?: string;
+  syncedAt: string;
+  error?: string;
+}

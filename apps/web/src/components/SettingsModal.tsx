@@ -32,6 +32,7 @@ import {
 } from '@daybook/core';
 import { analyzeCapture } from '../ai/voiceCapture';
 import { AreaColorPalette } from './AreaColorPalette';
+import { GoogleCalendarSyncPanel } from './GoogleCalendarSyncPanel';
 import { LanSyncPairPanel } from './LanSyncPairPanel';
 import { useDayBook } from '../store/DayBookContext';
 import {
@@ -518,6 +519,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   </p>
                 )}
               </section>
+
+              <hr className="border-[var(--border-warm)]" />
+
+              {/* Google Calendar Bidirectional Sync (VPS Server-Driven) */}
+              <GoogleCalendarSyncPanel
+                settings={settings}
+                showToast={(msg) => showToast(msg)}
+                onSyncCompleted={async () => {
+                  await triggerSyncNow();
+                }}
+              />
 
               <hr className="border-[var(--border-warm)]" />
 

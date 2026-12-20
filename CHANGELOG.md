@@ -5,6 +5,19 @@
 
 ---
 
+## [0.5.7] - 2026-12-20
+
+### VPS 服务端驱动的 Google Calendar 双向同步桥（专属待办子日历）
+- **VPS 后端（`apps/server/src/googleCalendar.ts`、`db.ts`、`app.ts`）**：
+  - 新增纯原生 `fetch` 实现的 Google Calendar API v3 双向同步引擎（零额外重型依赖，完美适配 256MB 轻量 Docker 容器），支持 OAuth 2.0 授权与静默 Refresh Token 刷新；
+  - 自动创建或复用专属子日历 **「派序 Veriday」**，绝不污染主日历；Veriday 写入变更后秒级异步推送至 Google Calendar，后台按可配间隔（默认 2 分钟）使用 `syncToken` 增量拉取回写；
+  - **只保留待办模式（默认开启）**：仅推送有日期的未完成任务及周期任务未来 60 天滚动实例（含中国法定节假日工作日与农历周期）；任务一旦标记完成、归档或删除即自动从 Google Calendar 移除；
+  - **兼容外部 Agent 与主日历会议**：支持勾选反向拉取主日历（如 `万达工作`）或其他 Agent 子日历事件；自动保留精确会议时段（如 `14:00-15:30`），在 Veriday 拖拽改期时自动平移日期且保留原时钟时段不破坏会议；每条同步事件写入 `extendedProperties.private` 供其他 AI Agent 精准识别任务状态与优先级。
+- **Web 设置页（`GoogleCalendarSyncPanel.tsx`）**：
+  - 在「偏好与同步设置 → 私有同步 & 推送」新增 Google Calendar 双向同步面板：一键复制 OAuth 回调 URI、填写 Client ID / Secret、一键跳转授权、勾选反向拉取日历、切换「只保留待办」、查看关联数量与一键立即双向同步。
+
+---
+
 ## [0.5.6] - 2026-12-16
 
 ### 彻底解决新建/编辑任务与正文时的打字卡顿及偶发文字回退

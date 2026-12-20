@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_AREAS,
+  DEFAULT_GOOGLE_CALENDAR_SETTINGS,
   DEFAULT_STATUSES,
   DEFAULT_WEBHOOK_SETTINGS,
   mergeItemLww,
@@ -10,6 +11,7 @@ import {
   type Area,
   type Attachment,
   type CompletionLog,
+  type GoogleCalendarSettings,
   type Item,
   type Project,
   type Status,
@@ -19,6 +21,29 @@ import {
   type SyncPushResponse,
   type WebhookSettings,
 } from '@daybook/core';
+
+export interface GCalTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  scope?: string;
+}
+
+export interface GCalLinkRecord {
+  linkKey: string;
+  itemId: string;
+  occurrenceDate: string;
+  calendarId: string;
+  eventId: string;
+  etag: string | null;
+  syncHash: string;
+  origin: 'veriday' | 'google';
+  isTimed: boolean;
+  startDateTime: string | null;
+  endDateTime: string | null;
+  gcalUpdatedAt: string | null;
+  updatedAt: string;
+}
 
 export class DayBookServerDb {
   readonly db: DatabaseSync;
@@ -146,6 +171,22 @@ export class DayBookServerDb {
         sync_seq INTEGER NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS gcal_links (
+        link_key TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        occurrence_date TEXT NOT NULL DEFAULT '',
+        calendar_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        etag TEXT,
+        sync_hash TEXT NOT NULL DEFAULT '',
+        origin TEXT NOT NULL DEFAULT 'veriday',
+        is_timed INTEGER NOT NULL DEFAULT 0,
+        start_datetime TEXT,
+        end_datetime TEXT,
+        gcal_updated_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_statuses_seq ON statuses(sync_seq);
       CREATE INDEX IF NOT EXISTS idx_areas_seq ON areas(sync_seq);
       CREATE INDEX IF NOT EXISTS idx_projects_seq ON projects(sync_seq);
@@ -153,6 +194,8 @@ export class DayBookServerDb {
       CREATE INDEX IF NOT EXISTS idx_subtasks_seq ON subtasks(sync_seq);
       CREATE INDEX IF NOT EXISTS idx_logs_seq ON completion_logs(sync_seq);
       CREATE INDEX IF NOT EXISTS idx_attachments_seq ON attachments(sync_seq);
+      CREATE INDEX IF NOT EXISTS idx_gcal_links_item ON gcal_links(item_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_gcal_links_cal_event ON gcal_links(calendar_id, event_id);
     `);
 
     // Upgrade older v1 items table smoothly if present
@@ -265,6 +308,134 @@ export class DayBookServerDb {
 
   saveWebhookSettings(settings: WebhookSettings): void {
     this.setMeta('webhook_settings', JSON.stringify(settings));
+  }
+
+  getGCalSettings(): GoogleCalendarSettings {
+    const raw = this.getMeta('gcal_settings');
+    if (!raw) return { ...DEFAULT_GOOGLE_CALENDAR_SETTINGS };
+    try {
+      return { ...DEFAULT_GOOGLE_CALENDAR_SETTINGS, ...JSON.parse(raw) };
+    } catch {
+      return { ...DEFAULT_GOOGLE_CALENDAR_SETTINGS };
+    }
+  }
+
+  saveGCalSettings(settings: GoogleCalendarSettings): void {
+    this.setMeta('gcal_settings', JSON.stringify(settings));
+  }
+
+  getGCalTokens(): GCalTokens | null {
+    const raw = this.getMeta('gcal_tokens');
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as GCalTokens;
+      if (!parsed || !parsed.refreshToken) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  saveGCalTokens(tokens: GCalTokens | null): void {
+    if (!tokens) {
+      this.db.prepare('DELETE FROM server_meta WHERE key = ?').run('gcal_tokens');
+      return;
+    }
+    this.setMeta('gcal_tokens', JSON.stringify(tokens));
+  }
+
+  getGCalSyncTokens(): Record<string, string> {
+    const raw = this.getMeta('gcal_sync_tokens');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  saveGCalSyncTokens(tokens: Record<string, string>): void {
+    this.setMeta('gcal_sync_tokens', JSON.stringify(tokens));
+  }
+
+  private rowToGCalLink(r: Record<string, unknown>): GCalLinkRecord {
+    return {
+      linkKey: String(r.link_key),
+      itemId: String(r.item_id),
+      occurrenceDate: String(r.occurrence_date ?? ''),
+      calendarId: String(r.calendar_id),
+      eventId: String(r.event_id),
+      etag: r.etag ? String(r.etag) : null,
+      syncHash: String(r.sync_hash ?? ''),
+      origin: r.origin === 'google' ? 'google' : 'veriday',
+      isTimed: Number(r.is_timed) === 1,
+      startDateTime: r.start_datetime ? String(r.start_datetime) : null,
+      endDateTime: r.end_datetime ? String(r.end_datetime) : null,
+      gcalUpdatedAt: r.gcal_updated_at ? String(r.gcal_updated_at) : null,
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  listGCalLinks(): GCalLinkRecord[] {
+    return (
+      this.db.prepare('SELECT * FROM gcal_links').all() as Record<string, unknown>[]
+    ).map((r) => this.rowToGCalLink(r));
+  }
+
+  getGCalLinkByCalendarEvent(calendarId: string, eventId: string): GCalLinkRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM gcal_links WHERE calendar_id = ? AND event_id = ?')
+      .get(calendarId, eventId) as Record<string, unknown> | undefined;
+    return row ? this.rowToGCalLink(row) : null;
+  }
+
+  upsertGCalLink(link: GCalLinkRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO gcal_links(
+          link_key, item_id, occurrence_date, calendar_id, event_id,
+          etag, sync_hash, origin, is_timed, start_datetime, end_datetime,
+          gcal_updated_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(link_key) DO UPDATE SET
+          item_id = excluded.item_id,
+          occurrence_date = excluded.occurrence_date,
+          calendar_id = excluded.calendar_id,
+          event_id = excluded.event_id,
+          etag = excluded.etag,
+          sync_hash = excluded.sync_hash,
+          origin = excluded.origin,
+          is_timed = excluded.is_timed,
+          start_datetime = excluded.start_datetime,
+          end_datetime = excluded.end_datetime,
+          gcal_updated_at = excluded.gcal_updated_at,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        link.linkKey,
+        link.itemId,
+        link.occurrenceDate,
+        link.calendarId,
+        link.eventId,
+        link.etag,
+        link.syncHash,
+        link.origin,
+        link.isTimed ? 1 : 0,
+        link.startDateTime,
+        link.endDateTime,
+        link.gcalUpdatedAt,
+        link.updatedAt,
+      );
+  }
+
+  deleteGCalLink(linkKey: string): void {
+    this.db.prepare('DELETE FROM gcal_links WHERE link_key = ?').run(linkKey);
+  }
+
+  clearAllGCalLinks(): void {
+    this.db.prepare('DELETE FROM gcal_links').run();
+    this.saveGCalSyncTokens({});
   }
 
   private rowToStatus(r: Record<string, unknown>): Status {

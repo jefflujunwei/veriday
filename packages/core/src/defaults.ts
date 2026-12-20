@@ -1,9 +1,16 @@
-import type { AiProvider, AppSettings, Area, Status, WebhookSettings } from './types.js';
+import type {
+  AiProvider,
+  AppSettings,
+  Area,
+  GoogleCalendarSettings,
+  Status,
+  WebhookSettings,
+} from './types.js';
 
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.5.6';
+export const APP_VERSION = '0.5.7';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 
@@ -288,4 +295,22 @@ export const DEFAULT_WEBHOOK_SETTINGS: WebhookSettings = {
   pushTime: '08:30',
   timezone: 'Asia/Shanghai',
   channels: [],
+};
+
+export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
+  enabled: true,
+  clientId: '',
+  clientSecret: '',
+  publicBaseUrl: '',
+  dedicatedCalendarId: '',
+  dedicatedCalendarName: '派序 Veriday',
+  pullCalendarIds: [],
+  syncDirection: 'bidirectional',
+  onlyPending: true,
+  horizonDays: 60,
+  pollIntervalMinutes: 2,
+  timezone: 'Asia/Shanghai',
+  connectedEmail: '',
+  lastSyncedAt: null,
+  lastError: '',
 };
