@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarSync,
   Check,
@@ -53,7 +53,11 @@ export const GoogleCalendarSyncPanel: React.FC<GoogleCalendarSyncPanelProps> = (
   const [horizonDays, setHorizonDays] = useState(60);
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState(2);
 
-  const serverConfigured = Boolean(settings.syncServerUrl.trim());
+  const serverUrl = settings.syncServerUrl.trim();
+  const authToken = settings.syncAuthToken.trim();
+  const serverConfigured = Boolean(serverUrl);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const applyStatus = useCallback((st: GoogleCalendarPublicStatus) => {
     setStatus(st);
@@ -64,7 +68,7 @@ export const GoogleCalendarSyncPanel: React.FC<GoogleCalendarSyncPanelProps> = (
       st.settings.publicBaseUrl ||
         (typeof window !== 'undefined' && window.location.protocol.startsWith('http')
           ? window.location.origin
-          : settings.syncServerUrl.trim()),
+          : serverUrl),
     );
     setDedicatedName(st.settings.dedicatedCalendarName || '派序 Veriday');
     setSyncDirection(st.settings.syncDirection || 'bidirectional');
@@ -72,17 +76,18 @@ export const GoogleCalendarSyncPanel: React.FC<GoogleCalendarSyncPanelProps> = (
     setPullCalendarIds(st.settings.pullCalendarIds ?? []);
     setHorizonDays(st.settings.horizonDays || 60);
     setPollIntervalMinutes(st.settings.pollIntervalMinutes || 2);
-  }, [settings.syncServerUrl]);
+  }, [serverUrl]);
 
   const loadStatus = useCallback(async () => {
     if (!serverConfigured) return;
     setLoading(true);
     try {
-      const st = await fetchGoogleCalendarStatus(settings);
+      const curSettings = settingsRef.current;
+      const st = await fetchGoogleCalendarStatus(curSettings);
       applyStatus(st);
       setNotice('');
       if (st.connected) {
-        const list = await listGoogleCalendars(settings).catch(() => []);
+        const list = await listGoogleCalendars(curSettings).catch(() => []);
         setCalendars(list);
       } else {
         setCalendars([]);
@@ -92,7 +97,7 @@ export const GoogleCalendarSyncPanel: React.FC<GoogleCalendarSyncPanelProps> = (
     } finally {
       setLoading(false);
     }
-  }, [applyStatus, serverConfigured, settings]);
+  }, [applyStatus, serverConfigured, serverUrl, authToken]);
 
   useEffect(() => {
     void loadStatus();
