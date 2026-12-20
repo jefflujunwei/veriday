@@ -328,4 +328,79 @@ describe('DayBook private sync server', () => {
       db.close();
     }
   });
+
+  it('supports DashScope qwen3-asr-flash (input_audio) + qwen3.8-flash with enable_thinking=false', async () => {
+    const dataDir = makeTempDir();
+    const seenPayloads: Array<Record<string, unknown>> = [];
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenPayloads.push(body);
+      if (body.model === 'qwen3-asr-flash') {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '每周五提醒我写销售周报，工作类' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  transcript: '每周五提醒我写销售周报，工作类',
+                  bucket: 'recurring',
+                  title: '写销售周报',
+                  areaId: 'area_work',
+                  recurrence: { mode: 'fixed_solar', freq: 'weekly', interval: 1, byWeekday: [5] },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const { app, db, stopScheduler } = await createServerApp({
+      dataDir,
+      authSecret: 'dash-token',
+      fetchImpl: mockFetch,
+      ai: {
+        provider: 'openai_compat',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiKey: 'sk-dash-test',
+        chatModel: 'qwen3.8-flash',
+        asrModel: 'qwen3-asr-flash',
+      },
+    });
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/ai/parse-capture',
+        headers: { authorization: 'Bearer dash-token' },
+        payload: {
+          audioBase64: Buffer.from('mock-m4a').toString('base64'),
+          audioMime: 'audio/mp4',
+          today: '2026-12-20',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      const out = res.json();
+      expect(out.fallback).toBe(false);
+      expect(out.parsed.bucket).toBe('recurring');
+      expect(out.parsed.title).toBe('写销售周报');
+      expect(seenPayloads).toHaveLength(2);
+      expect(seenPayloads[0].model).toBe('qwen3-asr-flash');
+      expect(JSON.stringify(seenPayloads[0].messages)).toContain('data:audio/mp4;base64,');
+      expect(seenPayloads[1].model).toBe('qwen3.8-flash');
+      expect(seenPayloads[1].enable_thinking).toBe(false);
+    } finally {
+      stopScheduler();
+      await app.close();
+      db.close();
+    }
+  });
 });

@@ -37,6 +37,26 @@ function stripTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
+function isDashScopeChatAsr(baseUrl: string, asrModel: string): boolean {
+  const lowerUrl = baseUrl.toLowerCase();
+  const lowerModel = asrModel.toLowerCase();
+  return (
+    lowerModel.includes('qwen') ||
+    lowerModel.includes('omni') ||
+    (lowerUrl.includes('dashscope') && !lowerModel.includes('whisper') && !lowerModel.includes('sensevoice'))
+  );
+}
+
+function normalizeAudioMimeForDataUri(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes('mp4') || lower.includes('m4a') || lower.includes('aac')) return 'audio/mp4';
+  if (lower.includes('wav')) return 'audio/wav';
+  if (lower.includes('mpeg') || lower.includes('mp3')) return 'audio/mpeg';
+  if (lower.includes('ogg')) return 'audio/ogg';
+  if (lower.includes('webm')) return 'audio/webm';
+  return 'audio/mp4';
+}
+
 function guessAudioExt(mime: string): string {
   const lower = mime.toLowerCase();
   if (lower.includes('mp4') || lower.includes('m4a') || lower.includes('aac')) return 'm4a';
@@ -135,21 +155,75 @@ export async function runServerAiParseCapture(
     let transcript = inputText;
 
     if (hasAudio && body.audioBase64 && aiConfig.asrModel?.trim()) {
-      const audioBuf = Buffer.from(body.audioBase64, 'base64');
-      const form = new FormData();
-      const ext = guessAudioExt(audioMime);
-      form.append('file', new Blob([audioBuf], { type: audioMime }), `voice.${ext}`);
-      form.append('model', aiConfig.asrModel.trim());
-      const asrRes = await fetchImpl(`${base}/audio/transcriptions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${aiConfig.apiKey}` },
-        body: form,
-      });
-      if (!asrRes.ok) {
-        throw new Error(`ASR HTTP ${asrRes.status}`);
+      const asrModel = aiConfig.asrModel.trim();
+      let spoken = '';
+
+      if (isDashScopeChatAsr(base, asrModel)) {
+        // Alibaba Cloud DashScope (qwen3-asr-flash / qwen-omni) uses chat/completions + input_audio Data URI
+        const cleanMime = normalizeAudioMimeForDataUri(audioMime);
+        const dataUri = `data:${cleanMime};base64,${body.audioBase64}`;
+        const asrRes = await fetchImpl(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aiConfig.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: asrModel,
+            stream: false,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'input_audio',
+                    input_audio: {
+                      data: dataUri,
+                    },
+                  },
+                ],
+              },
+            ],
+            asr_options: {
+              language: 'zh',
+              enable_itn: true,
+            },
+          }),
+        });
+        if (!asrRes.ok) {
+          const errText = await asrRes.text().catch(() => '');
+          throw new Error(`DashScope ASR HTTP ${asrRes.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+        }
+        const asrData = (await asrRes.json()) as {
+          choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+        };
+        const rawMsg = asrData.choices?.[0]?.message?.content;
+        spoken = (
+          typeof rawMsg === 'string'
+            ? rawMsg
+            : Array.isArray(rawMsg)
+              ? rawMsg.map((p) => p.text ?? '').join('')
+              : ''
+        ).trim();
+      } else {
+        // Standard OpenAI / SiliconFlow Whisper-compatible /audio/transcriptions multipart upload
+        const audioBuf = Buffer.from(body.audioBase64, 'base64');
+        const form = new FormData();
+        const ext = guessAudioExt(audioMime);
+        form.append('file', new Blob([audioBuf], { type: audioMime }), `voice.${ext}`);
+        form.append('model', asrModel);
+        const asrRes = await fetchImpl(`${base}/audio/transcriptions`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${aiConfig.apiKey}` },
+          body: form,
+        });
+        if (!asrRes.ok) {
+          throw new Error(`ASR HTTP ${asrRes.status}`);
+        }
+        const asrData = (await asrRes.json()) as { text?: string };
+        spoken = (asrData.text ?? '').trim();
       }
-      const asrData = (await asrRes.json()) as { text?: string };
-      const spoken = (asrData.text ?? '').trim();
+
       if (spoken) {
         transcript = inputText ? `${spoken}（${inputText}）` : spoken;
       }
@@ -175,23 +249,30 @@ export async function runServerAiParseCapture(
       };
     }
 
+    const chatPayload: Record<string, unknown> = {
+      model: aiConfig.chatModel.trim(),
+      temperature: 0.1,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: transcript },
+      ],
+    };
+    // Keep Qwen3 / DashScope Flash responses snappy for mobile quick-capture (disable slow thinking tokens)
+    if (base.toLowerCase().includes('dashscope') || aiConfig.chatModel.toLowerCase().includes('qwen3')) {
+      chatPayload.enable_thinking = false;
+    }
+
     const chatRes = await fetchImpl(`${base}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${aiConfig.apiKey}`,
       },
-      body: JSON.stringify({
-        model: aiConfig.chatModel.trim(),
-        temperature: 0.1,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: transcript },
-        ],
-      }),
+      body: JSON.stringify(chatPayload),
     });
     if (!chatRes.ok) {
-      throw new Error(`Chat HTTP ${chatRes.status}`);
+      const errText = await chatRes.text().catch(() => '');
+      throw new Error(`Chat HTTP ${chatRes.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
     }
     const chatData = (await chatRes.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
