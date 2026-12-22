@@ -10,7 +10,7 @@ import type {
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.5.7';
+export const APP_VERSION = '0.5.8';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 

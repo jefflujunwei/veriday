@@ -69,6 +69,7 @@ export const TodoListView: React.FC = () => {
     unarchiveProject,
     deleteProject,
     archiveAllDoneItems,
+    setTextEditingActive,
     showToast,
   } = useDayBook();
 
@@ -462,6 +463,7 @@ export const TodoListView: React.FC = () => {
                 compact
                 value={proj.notesMd}
                 onChange={(md) => void upsertProject({ ...proj, notesMd: md })}
+                onFocusChange={setTextEditingActive}
                 placeholder="输入或粘贴项目背景、目标拆解、里程碑清单或表格（Markdown 自动所见即所得）..."
                 minHeightClass="min-h-[82px]"
               />

@@ -94,6 +94,8 @@ export const CalendarView: React.FC = () => {
   const [activeDrag, setActiveDrag] = useState<CalendarPointerDrag | null>(null);
 
   const calendarScrollRef = useRef<HTMLDivElement | null>(null);
+  const initialTodayCenteredRef = useRef(false);
+  const pendingScrollToTodayRef = useRef(false);
   const pendingDragRef = useRef<
     (CalendarPointerDrag & { startX: number; startY: number }) | null
   >(null);
@@ -247,11 +249,96 @@ export const CalendarView: React.FC = () => {
     [today],
   );
 
+  const scrollTodayToCenter = useCallback((behavior: ScrollBehavior = 'auto'): boolean => {
+    const container = calendarScrollRef.current;
+    if (!container) return false;
+    const todayCell = container.querySelector<HTMLElement>(`[data-calendar-day="${today}"]`);
+    if (!todayCell) return false;
+    const containerRect = container.getBoundingClientRect();
+    const cellRect = todayCell.getBoundingClientRect();
+    const cellCenterInScroll =
+      container.scrollTop + (cellRect.top - containerRect.top) + cellRect.height / 2;
+    const targetScrollTop = Math.max(0, Math.round(cellCenterInScroll - container.clientHeight / 2));
+    if (behavior === 'smooth') {
+      container.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+    } else {
+      container.scrollTop = targetScrollTop;
+    }
+    return true;
+  }, [today]);
+
+  // Auto-center "today" when opening the month view (and once items finish settling after initial load/sync)
+  useEffect(() => {
+    if (calMode !== 'month') return;
+    const p = parseDateStr(today);
+    const showingCurrentMonth = viewYear === p.year && viewMonth === p.month;
+    if (!showingCurrentMonth) return;
+
+    if (!initialTodayCenteredRef.current || pendingScrollToTodayRef.current) {
+      const behavior: ScrollBehavior = pendingScrollToTodayRef.current ? 'smooth' : 'auto';
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (scrollTodayToCenter(behavior)) {
+            initialTodayCenteredRef.current = true;
+            pendingScrollToTodayRef.current = false;
+          }
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+  }, [calMode, viewYear, viewMonth, today, scrollTodayToCenter]);
+
+  // Re-center today right after initial sync populates calendar cards (only if user hasn't scrolled/interacted yet)
+  const userScrolledRef = useRef(false);
+  const initialCardCountRef = useRef<number | null>(null);
+  useEffect(() => {
+    const scrollEl = calendarScrollRef.current;
+    if (!scrollEl) return;
+    const onUserScroll = () => {
+      userScrolledRef.current = true;
+    };
+    scrollEl.addEventListener('wheel', onUserScroll, { passive: true });
+    scrollEl.addEventListener('touchmove', onUserScroll, { passive: true });
+    scrollEl.addEventListener('pointerdown', onUserScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('wheel', onUserScroll);
+      scrollEl.removeEventListener('touchmove', onUserScroll);
+      scrollEl.removeEventListener('pointerdown', onUserScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (calMode !== 'month' || userScrolledRef.current) return;
+    const p = parseDateStr(today);
+    if (viewYear !== p.year || viewMonth !== p.month) return;
+    const prevCount = initialCardCountRef.current;
+    initialCardCountRef.current = activeItems.length;
+    if (prevCount !== null && prevCount !== activeItems.length) {
+      const raf = window.requestAnimationFrame(() => {
+        if (!userScrolledRef.current) {
+          scrollTodayToCenter('auto');
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [activeItems.length, calMode, viewYear, viewMonth, today, scrollTodayToCenter]);
+
   const jumpToday = () => {
     const p = parseDateStr(today);
+    const alreadyThere = calMode === 'month' && viewYear === p.year && viewMonth === p.month;
+    userScrolledRef.current = false;
+    pendingScrollToTodayRef.current = true;
     setViewYear(p.year);
     setViewMonth(p.month);
     setWeekAnchor(today);
+    if (alreadyThere) {
+      pendingScrollToTodayRef.current = false;
+      scrollTodayToCenter('smooth');
+    }
   };
 
   const commitDropOnDay = useCallback(
@@ -616,7 +703,16 @@ export const CalendarView: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setCalMode(tab.id as 'month' | 'week' | 'next7')}
+                onClick={() => {
+                  const nextMode = tab.id as 'month' | 'week' | 'next7';
+                  if (nextMode === 'month') {
+                    const p = parseDateStr(today);
+                    if (viewYear === p.year && viewMonth === p.month) {
+                      pendingScrollToTodayRef.current = true;
+                    }
+                  }
+                  setCalMode(nextMode);
+                }}
                 className={`rounded-lg px-2.5 py-1 transition ${
                   calMode === tab.id
                     ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-xs'
@@ -921,11 +1017,13 @@ export const CalendarView: React.FC = () => {
                     } ${
                       isDragTarget
                         ? 'bg-[var(--accent-soft)]/70 ring-2 ring-inset ring-[var(--accent)]/60'
-                        : inCurrentMonth
-                          ? meta.isRestDay
-                            ? 'bg-[var(--bg-paper)]/85'
-                            : 'bg-[var(--bg-card)]'
-                          : 'bg-[var(--bg-paper)]/55 opacity-55'
+                        : isToday
+                          ? 'bg-[var(--accent-soft)]/25 ring-1 ring-inset ring-[#DC5B4B]/45'
+                          : inCurrentMonth
+                            ? meta.isRestDay
+                              ? 'bg-[var(--bg-paper)]/85'
+                              : 'bg-[var(--bg-card)]'
+                            : 'bg-[var(--bg-subtle)]/35'
                     }`}
                   >
                   {/* Day Header */}
@@ -980,14 +1078,18 @@ export const CalendarView: React.FC = () => {
                       className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums ${
                         isToday
                           ? 'bg-[#DC5B4B] text-white shadow-xs'
-                          : meta.isRestDay
+                          : !inCurrentMonth
                             ? 'text-[var(--ink-muted)]'
-                            : meta.day === 1
-                              ? 'text-[var(--ink-primary)]'
-                              : 'text-[var(--ink-secondary)]'
+                            : meta.isRestDay
+                              ? 'text-[var(--ink-muted)]'
+                              : meta.day === 1
+                                ? 'text-[var(--ink-primary)]'
+                                : 'text-[var(--ink-secondary)]'
                       }`}
                     >
-                      {meta.day === 1 && calMode === 'month' ? `${meta.month}月1日` : meta.day}
+                      {calMode === 'month' && (meta.day === 1 || (!inCurrentMonth && idx === 0))
+                        ? `${meta.month}月${meta.day}日`
+                        : meta.day}
                     </span>
                   </div>
 

@@ -127,6 +127,8 @@ interface DayBookContextValue {
   selectedItemId: string | null;
   selectedOccurrenceDate: string | null;
   isDraftOpen: boolean;
+  /** Notify store that the user is actively focused inside a text editor so background sync yields */
+  setTextEditingActive: (active: boolean) => void;
   contextMenu: ContextMenuState | null;
   setContextMenu: (menu: ContextMenuState | null) => void;
   toast: ToastNotice | null;
@@ -416,6 +418,8 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
   const syncTimerRef = useRef<number | null>(null);
   const syncingRef = useRef(false);
+  const textEditingActiveRef = useRef(false);
+  const pendingDeferredSyncRef = useRef(false);
 
   const snapshotRef = useRef<LocalSnapshot>({
     statuses,
@@ -478,17 +482,44 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => mq?.removeEventListener?.('change', apply);
   }, [settings.themeMode]);
 
-  const applySnapshot = useCallback((snap: LocalSnapshot) => {
+  const applySnapshot = useCallback((snap: LocalSnapshot, options?: { quietIfUnchanged?: boolean }) => {
+    const prev = snapshotRef.current;
     snapshotRef.current = snap;
-    setStatuses(snap.statuses.length ? snap.statuses : DEFAULT_STATUSES);
-    setAreas(snap.areas.length ? snap.areas : DEFAULT_AREAS);
-    setProjects(snap.projects ?? []);
-    setItems(snap.items);
-    setSubtasks(snap.subtasks);
-    setCompletionLogs(snap.completionLogs);
-    setAttachments(snap.attachments);
-    setSettings({ ...DEFAULT_SETTINGS, ...snap.settings });
-    setDirtyKeys(snap.dirtyKeys);
+
+    const nextStatuses = snap.statuses.length ? snap.statuses : DEFAULT_STATUSES;
+    const nextAreas = snap.areas.length ? snap.areas : DEFAULT_AREAS;
+    const nextProjects = snap.projects ?? [];
+    const nextSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+
+    if (!options?.quietIfUnchanged) {
+      setStatuses(nextStatuses);
+      setAreas(nextAreas);
+      setProjects(nextProjects);
+      setItems(snap.items);
+      setSubtasks(snap.subtasks);
+      setCompletionLogs(snap.completionLogs);
+      setAttachments(snap.attachments);
+      setSettings(nextSettings);
+      setDirtyKeys(snap.dirtyKeys);
+    } else {
+      // Only update slices that actually changed so active inputs/editors experience zero unnecessary re-renders
+      if (JSON.stringify(prev.statuses) !== JSON.stringify(nextStatuses)) setStatuses(nextStatuses);
+      if (JSON.stringify(prev.areas) !== JSON.stringify(nextAreas)) setAreas(nextAreas);
+      if (JSON.stringify(prev.projects) !== JSON.stringify(nextProjects)) setProjects(nextProjects);
+      if (JSON.stringify(prev.items) !== JSON.stringify(snap.items)) setItems(snap.items);
+      if (JSON.stringify(prev.subtasks) !== JSON.stringify(snap.subtasks)) setSubtasks(snap.subtasks);
+      if (JSON.stringify(prev.completionLogs) !== JSON.stringify(snap.completionLogs)) {
+        setCompletionLogs(snap.completionLogs);
+      }
+      if (JSON.stringify(prev.attachments) !== JSON.stringify(snap.attachments)) {
+        setAttachments(snap.attachments);
+      }
+      if (JSON.stringify(prev.settings) !== JSON.stringify(nextSettings)) setSettings(nextSettings);
+      if (JSON.stringify(prev.dirtyKeys) !== JSON.stringify(snap.dirtyKeys)) {
+        setDirtyKeys(snap.dirtyKeys);
+      }
+    }
+
     if (!snap.settings.syncServerUrl?.trim()) {
       setSyncState('local');
       setSyncMessage('仅本地存储');
@@ -570,7 +601,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const res = await runFullSync(adapter, currentSnap, options);
         const updatedSnap = await adapter.loadSnapshot();
-        applySnapshot(updatedSnap);
+        applySnapshot(updatedSnap, { quietIfUnchanged: true });
         if (res.ok) {
           if (updatedSnap.dirtyKeys.length > 0) {
             // Local edits happened while this sync round-trip was in flight; schedule another push
@@ -578,8 +609,12 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setSyncMessage(`待同步 ${updatedSnap.dirtyKeys.length} 项`);
             if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
             syncTimerRef.current = window.setTimeout(() => {
+              if (textEditingActiveRef.current) {
+                pendingDeferredSyncRef.current = true;
+                return;
+              }
               void triggerSyncNow();
-            }, 1500);
+            }, 2500);
           } else {
             setSyncState('synced');
             setSyncMessage(
@@ -609,11 +644,46 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const scheduleDebouncedSync = useCallback(() => {
     if (!snapshotRef.current.settings.syncServerUrl.trim()) return;
+    if (textEditingActiveRef.current) {
+      // Defer network sync until the user finishes typing/leaves the input (IndexedDB already saved locally)
+      pendingDeferredSyncRef.current = true;
+      return;
+    }
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => {
+      if (textEditingActiveRef.current) {
+        pendingDeferredSyncRef.current = true;
+        return;
+      }
       void triggerSyncNow();
     }, 2500);
   }, [triggerSyncNow]);
+
+  const setTextEditingActive = useCallback(
+    (active: boolean) => {
+      textEditingActiveRef.current = active;
+      if (active) {
+        if (syncTimerRef.current) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+          pendingDeferredSyncRef.current = true;
+        }
+      } else if (pendingDeferredSyncRef.current || snapshotRef.current.dirtyKeys.length > 0) {
+        pendingDeferredSyncRef.current = false;
+        if (snapshotRef.current.settings.syncServerUrl.trim()) {
+          if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = window.setTimeout(() => {
+            if (!textEditingActiveRef.current) {
+              void triggerSyncNow();
+            } else {
+              pendingDeferredSyncRef.current = true;
+            }
+          }, 900);
+        }
+      }
+    },
+    [triggerSyncNow],
+  );
 
   useEffect(() => {
     if (!ready || adapter.kind !== 'indexeddb') return;
@@ -633,7 +703,13 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (!ready || !settings.syncServerUrl.trim()) return;
     void triggerSyncNow();
-    const onFocus = () => void triggerSyncNow();
+    const onFocus = () => {
+      if (textEditingActiveRef.current) {
+        pendingDeferredSyncRef.current = true;
+        return;
+      }
+      void triggerSyncNow();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         if (syncTimerRef.current) {
@@ -642,7 +718,11 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         flushDirtyPushKeepalive(snapshotRef.current);
       } else if (document.visibilityState === 'visible') {
-        void triggerSyncNow();
+        if (textEditingActiveRef.current) {
+          pendingDeferredSyncRef.current = true;
+        } else {
+          void triggerSyncNow();
+        }
       }
     };
     const onPageHide = () => {
@@ -656,7 +736,12 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', onPageHide);
     const iv = window.setInterval(() => {
-      if (navigator.onLine) void triggerSyncNow();
+      if (!navigator.onLine) return;
+      if (textEditingActiveRef.current) {
+        pendingDeferredSyncRef.current = true;
+        return;
+      }
+      void triggerSyncNow();
     }, 5 * 60_000);
     return () => {
       window.removeEventListener('focus', onFocus);
@@ -791,6 +876,9 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (draftItemId) {
         await discardEmptyDraftIfNeeded(draftItemId);
       }
+      // Pause background sync right as the new task drawer opens so typing into the fresh title
+      // can never be interrupted by an in-flight sync triggered by creating the blank draft record.
+      textEditingActiveRef.current = true;
       const created = await createItem({
         title: '',
         statusId: STATUS_IDS.TODO,
@@ -815,7 +903,9 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (closingId) {
       await discardEmptyDraftIfNeeded(closingId);
     }
-  }, [discardEmptyDraftIfNeeded, selectedItemId]);
+    // Resume background sync cleanly once the drawer closes
+    setTextEditingActive(false);
+  }, [discardEmptyDraftIfNeeded, selectedItemId, setTextEditingActive]);
 
   const updateItem = useCallback(
     async (id: string, patch: Partial<Item>) => {
@@ -2079,6 +2169,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     selectedItemId,
     selectedOccurrenceDate,
     isDraftOpen: Boolean(draftItemId && selectedItemId === draftItemId),
+    setTextEditingActive,
     contextMenu,
     setContextMenu,
     toast,

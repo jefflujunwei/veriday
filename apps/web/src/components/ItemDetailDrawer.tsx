@@ -63,6 +63,7 @@ export const ItemDetailDrawer: React.FC = () => {
     selectedItemId,
     selectedOccurrenceDate,
     isDraftOpen,
+    setTextEditingActive,
     closeItemDrawer,
     nonDeletedItems,
     activeStatuses,
@@ -121,11 +122,20 @@ export const ItemDetailDrawer: React.FC = () => {
   const assigneeComposingRef = useRef(false);
   const titleFocusedRef = useRef(false);
   const assigneeFocusedRef = useRef(false);
+  const notesFocusedRef = useRef(false);
   const titleTimerRef = useRef<number | null>(null);
   const assigneeTimerRef = useRef<number | null>(null);
   const flushNotesRef = useRef<(() => string) | null>(null);
   const updateItemRef = useRef(updateItem);
   updateItemRef.current = updateItem;
+  const setTextEditingActiveRef = useRef(setTextEditingActive);
+  setTextEditingActiveRef.current = setTextEditingActive;
+
+  const updateActiveEditingGuard = useCallback(() => {
+    const anyFocused =
+      titleFocusedRef.current || assigneeFocusedRef.current || notesFocusedRef.current;
+    setTextEditingActiveRef.current(anyFocused);
+  }, []);
 
   const syncPendingIndicator = useCallback(() => {
     setHasPendingTextEdit(titleDirtyRef.current || assigneeDirtyRef.current);
@@ -182,7 +192,7 @@ export const ItemDetailDrawer: React.FC = () => {
         titleDirtyRef.current = false;
         syncPendingIndicator();
         void updateItemRef.current(id, { title: val });
-      }, 320);
+      }, 600);
     },
     [syncPendingIndicator],
   );
@@ -200,12 +210,16 @@ export const ItemDetailDrawer: React.FC = () => {
         assigneeDirtyRef.current = false;
         syncPendingIndicator();
         void updateItemRef.current(id, { assignee: val || null });
-      }, 320);
+      }, 600);
     },
     [syncPendingIndicator],
   );
 
   const handleCloseDrawer = useCallback(() => {
+    titleFocusedRef.current = false;
+    assigneeFocusedRef.current = false;
+    notesFocusedRef.current = false;
+    setTextEditingActiveRef.current(false);
     flushBufferedFields();
     void closeItemDrawer();
   }, [closeItemDrawer, flushBufferedFields]);
@@ -226,6 +240,10 @@ export const ItemDetailDrawer: React.FC = () => {
     setNotesPending(false);
 
     if (!item) {
+      titleFocusedRef.current = false;
+      assigneeFocusedRef.current = false;
+      notesFocusedRef.current = false;
+      setTextEditingActiveRef.current(false);
       setTitleDraft('');
       setAssigneeDraft('');
       titleDraftRef.current = '';
@@ -240,7 +258,15 @@ export const ItemDetailDrawer: React.FC = () => {
     setShowRecurrence(Boolean(item.recurrence));
     setCreatingProject(false);
     if (!item.title) {
-      window.setTimeout(() => titleInputRef.current?.focus(), 40);
+      const focusTimer = window.setTimeout(() => {
+        const el = titleInputRef.current;
+        if (!el || activeItemIdRef.current !== item.id) return;
+        // Only focus if the user hasn't already clicked into another input inside the drawer
+        if (!drawerRef.current?.contains(document.activeElement)) {
+          el.focus();
+        }
+      }, 40);
+      return () => window.clearTimeout(focusTimer);
     }
   }, [item?.id, flushBufferedFields]);
 
@@ -275,28 +301,41 @@ export const ItemDetailDrawer: React.FC = () => {
     return () => {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', onPageHide);
+      titleFocusedRef.current = false;
+      assigneeFocusedRef.current = false;
+      notesFocusedRef.current = false;
+      setTextEditingActiveRef.current(false);
       flushBufferedFields();
     };
   }, [flushBufferedFields]);
 
-  // Escape key or clicking back anywhere on the main workspace auto-saves and closes the drawer
+  // Escape key or clicking back anywhere on the main workspace auto-saves and closes the drawer.
+  // Use refs for item id / occurrence date / lightbox so background saves never tear down listeners.
+  const lightboxUrlRef = useRef(lightboxUrl);
+  lightboxUrlRef.current = lightboxUrl;
+  const selectedOccRef = useRef(selectedOccurrenceDate);
+  selectedOccRef.current = selectedOccurrenceDate;
+  const handleCloseDrawerRef = useRef(handleCloseDrawer);
+  handleCloseDrawerRef.current = handleCloseDrawer;
+
   useEffect(() => {
-    if (!item) return;
+    if (!item?.id) return;
+    const itemId = item.id;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !lightboxUrl) {
-        handleCloseDrawer();
+      if (e.key === 'Escape' && !lightboxUrlRef.current) {
+        handleCloseDrawerRef.current();
       }
     };
     const onMouseDown = (e: MouseEvent) => {
-      if (lightboxUrl || e.button !== 0) return;
+      if (lightboxUrlRef.current || e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (drawerRef.current?.contains(target)) return;
       if (target.closest?.('[data-drawer-keep-open="true"]')) return;
       const cardEl = target.closest?.('[data-item-card]') as HTMLElement | null;
-      const currentCardKey = `${item.id}::${selectedOccurrenceDate ?? ''}`;
+      const currentCardKey = `${itemId}::${selectedOccRef.current ?? ''}`;
       if (cardEl && cardEl.dataset.itemCard !== currentCardKey) return;
-      handleCloseDrawer();
+      handleCloseDrawerRef.current();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onMouseDown);
@@ -304,7 +343,7 @@ export const ItemDetailDrawer: React.FC = () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onMouseDown);
     };
-  }, [item, selectedOccurrenceDate, lightboxUrl, handleCloseDrawer]);
+  }, [item?.id]);
 
   const itemAttachments = item
     ? attachments.filter((a) => !a.deletedAt && a.itemId === item.id)
@@ -480,16 +519,16 @@ export const ItemDetailDrawer: React.FC = () => {
               {saveStatus === 'error'
                 ? '本地保存失败，请检查浏览器存储权限'
                 : hasPendingTextEdit || notesPending
-                  ? '编辑中（停顿片刻自动保存）...'
+                  ? '编辑中（停顿自动保存）...'
                   : saveStatus === 'saving'
                     ? '正在保存...'
                     : syncState === 'syncing'
                       ? '已存本地 · 正在同步云端...'
                       : isDraftOpen && !titleDraft.trim()
-                        ? '停顿自动保存 · 返回主界面自动丢弃空白'
+                        ? '输入即自动保存 · 返回主界面自动丢弃空白'
                         : settings.syncServerUrl.trim() && syncState === 'synced'
                           ? '✓ 已自动保存并同步云端'
-                          : '✓ 已自动保存至本机 · 点主界面自动收起'}
+                          : '✓ 已自动保存至本机 · 离开输入后自动同步云端'}
             </span>
           </div>
 
@@ -537,6 +576,7 @@ export const ItemDetailDrawer: React.FC = () => {
             value={titleDraft}
             onFocus={() => {
               titleFocusedRef.current = true;
+              updateActiveEditingGuard();
             }}
             onCompositionStart={() => {
               titleComposingRef.current = true;
@@ -549,6 +589,7 @@ export const ItemDetailDrawer: React.FC = () => {
               titleComposingRef.current = false;
               const val = e.currentTarget.value;
               setTitleDraft(val);
+              titleDraftRef.current = val;
               scheduleTitleCommit(item.id, val);
             }}
             onChange={(e) => {
@@ -566,9 +607,12 @@ export const ItemDetailDrawer: React.FC = () => {
               titleFocusedRef.current = false;
               titleComposingRef.current = false;
               flushBufferedFields(item.id);
+              updateActiveEditingGuard();
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !titleComposingRef.current && titleDraft.trim()) {
+              // On Enter (outside IME composition), keep focus seamless or flush without blurring unexpectedly
+              if (e.key === 'Enter' && !titleComposingRef.current && !e.nativeEvent.isComposing && titleDraft.trim()) {
+                flushBufferedFields(item.id);
                 (e.target as HTMLInputElement).blur();
               }
             }}
@@ -767,6 +811,7 @@ export const ItemDetailDrawer: React.FC = () => {
                   value={assigneeDraft}
                   onFocus={() => {
                     assigneeFocusedRef.current = true;
+                    updateActiveEditingGuard();
                   }}
                   onCompositionStart={() => {
                     assigneeComposingRef.current = true;
@@ -779,6 +824,7 @@ export const ItemDetailDrawer: React.FC = () => {
                     assigneeComposingRef.current = false;
                     const val = e.currentTarget.value;
                     setAssigneeDraft(val);
+                    assigneeDraftRef.current = val;
                     scheduleAssigneeCommit(item.id, val);
                   }}
                   onChange={(e) => {
@@ -796,6 +842,7 @@ export const ItemDetailDrawer: React.FC = () => {
                     assigneeFocusedRef.current = false;
                     assigneeComposingRef.current = false;
                     flushBufferedFields(item.id);
+                    updateActiveEditingGuard();
                   }}
                   placeholder="留空为本人，填写人名便于盯进度"
                   className={`flex-1 rounded-xl border px-2.5 py-1.5 text-xs focus:outline-none ${
@@ -1001,6 +1048,10 @@ export const ItemDetailDrawer: React.FC = () => {
               value={item.notesMd}
               onChange={(md) => void updateItem(item.id, { notesMd: md })}
               onDirtyChange={setNotesPending}
+              onFocusChange={(focused) => {
+                notesFocusedRef.current = focused;
+                updateActiveEditingGuard();
+              }}
               flushRef={flushNotesRef}
               placeholder="直接写作或粘贴 Markdown（标题、加粗、清单、表格、代码块即刻所见即所得）..."
               minHeightClass="min-h-[160px]"

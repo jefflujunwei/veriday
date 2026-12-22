@@ -44,6 +44,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   onVoiceClick,
   onCreated,
 }) => {
+  // Track whether the user is currently typing/focused in QuickAddBar so background sync yields
   const {
     today,
     activeAreas,
@@ -53,6 +54,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     createItem,
     openVoiceCapture,
     showToast,
+    setTextEditingActive,
   } = useDayBook();
 
   const [title, setTitle] = useState('');
@@ -162,7 +164,11 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           type="text"
           value={title}
           autoFocus={autoFocus}
-          onFocus={() => setShowExtras(true)}
+          onFocus={() => {
+            setShowExtras(true);
+            setTextEditingActive(true);
+          }}
+          onBlur={() => setTextEditingActive(false)}
           onChange={(e) => setTitle(e.target.value)}
           placeholder={placeholder}
           className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"

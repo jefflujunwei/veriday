@@ -37,6 +37,7 @@ interface MarkdownEditorProps {
   debounceMs?: number;
   onPasteFiles?: (files: File[]) => void;
   onDirtyChange?: (hasPendingSave: boolean) => void;
+  onFocusChange?: (focused: boolean) => void;
   /** Optional ref that parent can call synchronously before closing drawer/switching items; returns latest flushed markdown */
   flushRef?: React.MutableRefObject<(() => string) | null>;
 }
@@ -47,9 +48,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   placeholder = '输入内容，或直接粘贴 Markdown（标题、清单、表格、代码块将自动所见即所得呈现）...',
   minHeightClass = 'min-h-[140px]',
   compact = false,
-  debounceMs = 450,
+  debounceMs = 650,
   onPasteFiles,
   onDirtyChange,
+  onFocusChange,
   flushRef,
 }) => {
   const [sourceMode, setSourceMode] = useState(false);
@@ -63,9 +65,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const onChangeRef = useRef(onChange);
   const onPasteFilesRef = useRef(onPasteFiles);
   const onDirtyChangeRef = useRef(onDirtyChange);
+  const onFocusChangeRef = useRef(onFocusChange);
   onChangeRef.current = onChange;
   onPasteFilesRef.current = onPasteFiles;
   onDirtyChangeRef.current = onDirtyChange;
+  onFocusChangeRef.current = onFocusChange;
 
   const setPendingState = useCallback((pending: boolean) => {
     if (dirtyFlagRef.current !== pending) {
@@ -188,12 +192,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         },
         focus: () => {
           isFocusedRef.current = true;
+          onFocusChangeRef.current?.(true);
           return false;
         },
         blur: () => {
           isFocusedRef.current = false;
           isComposingRef.current = false;
           flushPending();
+          onFocusChangeRef.current?.(false);
           return false;
         },
       },
@@ -252,6 +258,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     return () => {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', onPageHide);
+      if (isFocusedRef.current) {
+        isFocusedRef.current = false;
+        onFocusChangeRef.current?.(false);
+      }
       flushPending();
     };
   }, [flushPending]);
@@ -434,11 +444,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           value={sourceDraft}
           onFocus={() => {
             isFocusedRef.current = true;
+            onFocusChangeRef.current?.(true);
           }}
           onBlur={() => {
             isFocusedRef.current = false;
             isComposingRef.current = false;
             flushPending();
+            onFocusChangeRef.current?.(false);
           }}
           onCompositionStart={() => {
             isComposingRef.current = true;
