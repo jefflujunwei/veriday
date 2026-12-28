@@ -7,6 +7,7 @@ import {
   FolderOpen,
   HardDrive,
   Palette,
+  Pipette,
   Plus,
   RefreshCw,
   Send,
@@ -21,7 +22,9 @@ import {
   AI_PROVIDER_PRESETS,
   APP_VERSION,
   AREA_COLOR_PRESETS,
+  DEFAULT_STATUSES,
   DEFAULT_WEBHOOK_SETTINGS,
+  STATUS_COLOR_PRESETS,
   newId,
   type AiCaptureMode,
   type AiProvider,
@@ -97,9 +100,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   }));
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
+  const [editingStatusId, setEditingStatusId] = useState<string | null>(null);
   const [newStatusName, setNewStatusName] = useState('');
   const [newStatusGroup, setNewStatusGroup] = useState<StatusGroup>('active');
-  const [newStatusColor, setNewStatusColor] = useState<string>('#0E8B67');
+  const [newStatusColor, setNewStatusColor] = useState<string>(STATUS_COLOR_PRESETS[5].color);
   const [backupNotice, setBackupNotice] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [rescueBusy, setRescueBusy] = useState(false);
@@ -120,6 +124,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     setAiChatModel(settings.aiChatModel ?? '');
     setAiAsrModel(settings.aiAsrModel ?? '');
     setAiTestMsg('');
+
+    const usedStatusColors = new Set(activeStatuses.map((s) => s.color.toLowerCase()));
+    const nextFreeStatus = STATUS_COLOR_PRESETS.find(
+      (p) => !usedStatusColors.has(p.color.toLowerCase()),
+    );
+    if (nextFreeStatus) setNewStatusColor(nextFreeStatus.color);
+
+    const usedAreaColors = new Set(activeAreas.map((a) => a.color.toLowerCase()));
+    const nextFreeArea = AREA_COLOR_PRESETS.find((p) => !usedAreaColors.has(p.color.toLowerCase()));
+    if (nextFreeArea) {
+      setNewAreaPalette({
+        color: nextFreeArea.color,
+        cardBgLight: nextFreeArea.cardBgLight,
+        cardBgDark: nextFreeArea.cardBgDark,
+      });
+    }
 
     if (adapterKind === 'electron') {
       void window.daybookDesktop?.getDataDir?.().then((dir) => setDataDirPath(dir || ''));
@@ -862,12 +882,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               {/* Areas */}
               <section className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
-                    领域 Areas（单选归属，决定卡片底色）
-                  </h3>
-                  <span className="text-[11px] text-[var(--ink-muted)]">
-                    点击任意已有领域即可调整颜色或改名
-                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+                      领域 Areas（单选归属，决定卡片底色）
+                    </h3>
+                    <span className="text-[11px] text-[var(--ink-muted)]">
+                      点击任意已有领域即可调整颜色或改名，避免底色重复
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      for (let i = 0; i < activeAreas.length; i++) {
+                        const a = activeAreas[i];
+                        const preset = AREA_COLOR_PRESETS[i % AREA_COLOR_PRESETS.length];
+                        await upsertArea({
+                          id: a.id,
+                          name: a.name,
+                          color: preset.color,
+                          cardBgLight: preset.cardBgLight,
+                          cardBgDark: preset.cardBgDark,
+                        });
+                      }
+                      showToast('已为所有领域分配高区分度不重复底色');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition cursor-pointer"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    一键去重高区分度配色
+                  </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {activeAreas.map((area) => {
@@ -1000,6 +1043,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                         </span>
                         <AreaColorPalette
                           selectedColor={editingArea.color}
+                          usedColors={activeAreas
+                            .filter((a) => a.id !== editingArea.id)
+                            .map((a) => a.color)}
                           onSelect={(palette) => {
                             void upsertArea({
                               id: editingArea.id,
@@ -1038,6 +1084,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                         });
                         showToast(`已新建领域「${newAreaName.trim()}」`);
                         setNewAreaName('');
+                        const usedAfter = new Set([
+                          ...activeAreas.map((a) => a.color.toLowerCase()),
+                          newAreaPalette.color.toLowerCase(),
+                        ]);
+                        const nextUnused = AREA_COLOR_PRESETS.find(
+                          (p) => !usedAfter.has(p.color.toLowerCase()),
+                        );
+                        if (nextUnused) {
+                          setNewAreaPalette({
+                            color: nextUnused.color,
+                            cardBgLight: nextUnused.cardBgLight,
+                            cardBgDark: nextUnused.cardBgDark,
+                          });
+                        }
                       }}
                       className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] transition"
                     >
@@ -1046,6 +1106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   </div>
                   <AreaColorPalette
                     selectedColor={newAreaPalette.color}
+                    usedColors={activeAreas.map((a) => a.color)}
                     onSelect={setNewAreaPalette}
                     compact
                   />
@@ -1056,72 +1117,284 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
               {/* Statuses */}
               <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-[var(--ink-primary)]">状态流管理</h3>
-                <div className="space-y-1.5">
-                  {activeStatuses.map((st) => (
-                    <div
-                      key={st.id}
-                      className="flex items-center justify-between rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: st.color }} />
-                        <span className="font-medium text-[var(--ink-primary)]">{st.name}</span>
-                        <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-muted)]">
-                          {st.groupType === 'todo' ? '未开始组' : st.groupType === 'active' ? '进行中组' : '已结束组'}
-                        </span>
-                      </div>
-                      {!st.isSystem ? (
-                        <button
-                          type="button"
-                          onClick={() => void deleteStatus(st)}
-                          className="text-[var(--ink-muted)] hover:text-[var(--rose)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[var(--ink-muted)]">系统内置</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <input
-                    type="text"
-                    value={newStatusName}
-                    onChange={(e) => setNewStatusName(e.target.value)}
-                    placeholder="新增状态（如：等待验收）"
-                    className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-3 py-1.5"
-                  />
-                  <select
-                    value={newStatusGroup}
-                    onChange={(e) => setNewStatusGroup(e.target.value as StatusGroup)}
-                    className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2.5 py-1.5"
-                  >
-                    <option value="todo">归属：未开始</option>
-                    <option value="active">归属：进行中</option>
-                    <option value="done">归属：已结束</option>
-                  </select>
-                  <input
-                    type="color"
-                    value={newStatusColor}
-                    onChange={(e) => setNewStatusColor(e.target.value)}
-                    className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent"
-                  />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+                      状态流管理（高对比徽章配色）
+                    </h3>
+                    <span className="text-[11px] text-[var(--ink-muted)]">
+                      点击任意状态即可更改徽章颜色；未开始用白底描边，进行中/已完成用实心高亮色
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!newStatusName.trim()) return;
-                      void upsertStatus({
-                        name: newStatusName,
-                        groupType: newStatusGroup,
-                        color: newStatusColor,
-                      });
-                      setNewStatusName('');
+                    onClick={async () => {
+                      const defaultMap = new Map(DEFAULT_STATUSES.map((d) => [d.id, d.color]));
+                      const assigned = new Set<string>();
+                      for (const st of activeStatuses) {
+                        let nextColor = defaultMap.get(st.id);
+                        if (!nextColor) {
+                          nextColor =
+                            STATUS_COLOR_PRESETS.find(
+                              (p) =>
+                                !assigned.has(p.color.toLowerCase()) &&
+                                !Array.from(defaultMap.values()).some(
+                                  (dc) => dc.toLowerCase() === p.color.toLowerCase(),
+                                ),
+                            )?.color ??
+                            STATUS_COLOR_PRESETS.find((p) => !assigned.has(p.color.toLowerCase()))
+                              ?.color ??
+                            '#7C3AED';
+                        }
+                        assigned.add(nextColor.toLowerCase());
+                        await upsertStatus({
+                          id: st.id,
+                          name: st.name,
+                          groupType: st.groupType,
+                          color: nextColor,
+                        });
+                      }
+                      const nextFree = STATUS_COLOR_PRESETS.find(
+                        (p) => !assigned.has(p.color.toLowerCase()),
+                      );
+                      if (nextFree) setNewStatusColor(nextFree.color);
+                      showToast('已为所有状态应用高对比不重复配色');
                     }}
-                    className="rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition cursor-pointer"
                   >
-                    添加状态
+                    <Sparkles className="h-3 w-3" />
+                    一键去重高对比配色
                   </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {activeStatuses.map((st) => {
+                    const isEditing = editingStatusId === st.id;
+                    const isSolid = st.groupType !== 'todo';
+                    const otherColors = new Set(
+                      activeStatuses
+                        .filter((o) => o.id !== st.id)
+                        .map((o) => o.color.toLowerCase()),
+                    );
+                    return (
+                      <div
+                        key={st.id}
+                        className={`rounded-xl border bg-[var(--bg-paper)] px-3 py-2 text-xs transition ${
+                          isEditing ? 'border-[var(--accent)] shadow-xs' : 'border-[var(--border-warm)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingStatusId(isEditing ? null : st.id)}
+                            className="flex flex-1 items-center gap-2 text-left cursor-pointer"
+                            title="点击修改该状态的颜色"
+                          >
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-none"
+                              style={
+                                isSolid
+                                  ? {
+                                      backgroundColor: st.color,
+                                      color: '#FFFFFF',
+                                      borderColor: 'rgba(255,255,255,0.35)',
+                                    }
+                                  : {
+                                      backgroundColor: 'var(--bg-card)',
+                                      color: st.color,
+                                      borderColor: st.color,
+                                    }
+                              }
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: isSolid ? '#FFFFFF' : st.color }}
+                              />
+                              {st.name}
+                            </span>
+                            <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-muted)]">
+                              {st.groupType === 'todo'
+                                ? '未开始组'
+                                : st.groupType === 'active'
+                                  ? '进行中组'
+                                  : '已结束组'}
+                            </span>
+                            <Palette className="h-3 w-3 text-[var(--ink-muted)]" />
+                          </button>
+
+                          <div className="flex items-center gap-2">
+                            {!st.isSystem ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingStatusId === st.id) setEditingStatusId(null);
+                                  void deleteStatus(st);
+                                }}
+                                className="text-[var(--ink-muted)] hover:text-[var(--rose)] cursor-pointer"
+                                title="删除状态"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-[var(--ink-muted)]">系统内置</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-warm)]/70 pt-2">
+                            {STATUS_COLOR_PRESETS.map((preset) => {
+                              const active =
+                                preset.color.toLowerCase() === st.color.toLowerCase();
+                              const usedByOther =
+                                !active && otherColors.has(preset.color.toLowerCase());
+                              return (
+                                <button
+                                  key={preset.color}
+                                  type="button"
+                                  title={`${preset.name} (${preset.color})${usedByOther ? ' · 已被其他状态使用' : ''}`}
+                                  onClick={() => {
+                                    void upsertStatus({
+                                      id: st.id,
+                                      name: st.name,
+                                      groupType: st.groupType,
+                                      color: preset.color,
+                                    });
+                                    showToast(`已更新「${st.name}」的颜色`);
+                                  }}
+                                  className={`relative flex h-6 w-6 items-center justify-center rounded-full border-2 transition hover:scale-110 cursor-pointer ${
+                                    active
+                                      ? 'scale-110 ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-paper)]'
+                                      : usedByOther
+                                        ? 'opacity-45 hover:opacity-100'
+                                        : ''
+                                  }`}
+                                  style={{ backgroundColor: preset.color, borderColor: '#fff' }}
+                                >
+                                  {active && <Check className="h-3 w-3 text-white stroke-[3]" />}
+                                  {usedByOther && (
+                                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border border-white bg-[var(--ink-muted)]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                            <label
+                              title="自定义状态颜色"
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            >
+                              <Pipette className="h-3 w-3" />
+                              <input
+                                type="color"
+                                value={/^#[0-9a-fA-F]{6}$/.test(st.color) ? st.color : '#2563EB'}
+                                onChange={(e) =>
+                                  void upsertStatus({
+                                    id: st.id,
+                                    name: st.name,
+                                    groupType: st.groupType,
+                                    color: e.target.value.toUpperCase(),
+                                  })
+                                }
+                                className="sr-only"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStatusId(null)}
+                              className="ml-auto rounded-lg px-2 py-0.5 text-[11px] text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                            >
+                              完成
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-2xl border border-dashed border-[var(--border-warm)] bg-[var(--bg-paper)]/60 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={newStatusName}
+                      onChange={(e) => setNewStatusName(e.target.value)}
+                      placeholder="新增状态（如：等待验收）"
+                      className="flex-1 min-w-[140px] rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-3 py-1.5"
+                    />
+                    <select
+                      value={newStatusGroup}
+                      onChange={(e) => setNewStatusGroup(e.target.value as StatusGroup)}
+                      className="rounded-xl border border-[var(--border-warm)] bg-[var(--bg-card)] px-2.5 py-1.5"
+                    >
+                      <option value="todo">归属：未开始</option>
+                      <option value="active">归属：进行中</option>
+                      <option value="done">归属：已结束</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newStatusName.trim()) return;
+                        void upsertStatus({
+                          name: newStatusName,
+                          groupType: newStatusGroup,
+                          color: newStatusColor,
+                        });
+                        const usedAfter = new Set([
+                          ...activeStatuses.map((s) => s.color.toLowerCase()),
+                          newStatusColor.toLowerCase(),
+                        ]);
+                        const nextFree = STATUS_COLOR_PRESETS.find(
+                          (p) => !usedAfter.has(p.color.toLowerCase()),
+                        );
+                        if (nextFree) setNewStatusColor(nextFree.color);
+                        setNewStatusName('');
+                      }}
+                      className="rounded-xl bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] transition"
+                    >
+                      添加状态
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {STATUS_COLOR_PRESETS.map((preset) => {
+                      const active =
+                        preset.color.toLowerCase() === newStatusColor.toLowerCase();
+                      const used = activeStatuses.some(
+                        (s) => s.color.toLowerCase() === preset.color.toLowerCase(),
+                      );
+                      return (
+                        <button
+                          key={preset.color}
+                          type="button"
+                          title={`${preset.name} (${preset.color})${used ? ' · 已被现有状态使用' : ''}`}
+                          onClick={() => setNewStatusColor(preset.color)}
+                          className={`relative flex h-6 w-6 items-center justify-center rounded-full border-2 transition hover:scale-110 cursor-pointer ${
+                            active
+                              ? 'scale-110 ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-paper)]'
+                              : used
+                                ? 'opacity-45 hover:opacity-100'
+                                : ''
+                          }`}
+                          style={{ backgroundColor: preset.color, borderColor: '#fff' }}
+                        >
+                          {active && <Check className="h-3 w-3 text-white stroke-[3]" />}
+                          {used && !active && (
+                            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border border-white bg-[var(--ink-muted)]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      title="自定义新状态颜色"
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      <Pipette className="h-3 w-3" />
+                      <input
+                        type="color"
+                        value={newStatusColor}
+                        onChange={(e) => setNewStatusColor(e.target.value.toUpperCase())}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
               </section>
             </div>

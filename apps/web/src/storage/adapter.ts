@@ -277,6 +277,10 @@ function normalizeItem(raw: Item & { tagIds?: string[] }): Item {
     recurrence: raw.recurrence ?? null,
     nextOccurrenceDate: raw.nextOccurrenceDate ?? null,
     completedAt: raw.completedAt ?? null,
+    sortOrder:
+      typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder)
+        ? raw.sortOrder
+        : null,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     archivedAt: raw.archivedAt ?? null,

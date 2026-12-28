@@ -66,20 +66,20 @@ interface DatabaseSyncLike {
 }
 
 const DEFAULT_STATUSES = [
-  { id: 'status_todo', name: '待办', groupType: 'todo', color: '#C86D6D', sortOrder: 0, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'status_doing', name: '进行中', groupType: 'active', color: '#4E7CA6', sortOrder: 1, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'status_delegated', name: '交办中', groupType: 'active', color: '#C96A4B', sortOrder: 2, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'status_done', name: '已完成', groupType: 'done', color: '#5C8A6D', sortOrder: 3, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'status_cancelled', name: '已取消', groupType: 'done', color: '#9B9186', sortOrder: 4, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'status_todo', name: '待办', groupType: 'todo', color: '#D9383A', sortOrder: 0, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'status_doing', name: '进行中', groupType: 'active', color: '#2563EB', sortOrder: 1, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'status_delegated', name: '交办中', groupType: 'active', color: '#C25E00', sortOrder: 2, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'status_done', name: '已完成', groupType: 'done', color: '#059669', sortOrder: 3, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'status_cancelled', name: '已取消', groupType: 'done', color: '#64748B', sortOrder: 4, isSystem: true, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
 ];
 
 const DEFAULT_AREAS = [
   { id: 'area_work', name: '工作', color: '#1D4ED8', cardBgLight: '#DBEAFE', cardBgDark: '#172A4A', sortOrder: 0, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
   { id: 'area_life', name: '生活', color: '#047857', cardBgLight: '#D1FAE5', cardBgDark: '#123328', sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'area_study', name: '学习', color: '#B45309', cardBgLight: '#FDE68A', cardBgDark: '#3A2A10', sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'area_study', name: '学习', color: '#A16207', cardBgLight: '#FEF08A', cardBgDark: '#393010', sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
   { id: 'area_health', name: '健康', color: '#BE123C', cardBgLight: '#FECDD3', cardBgDark: '#3E1722', sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
   { id: 'area_finance', name: '财务', color: '#6D28D9', cardBgLight: '#E9D5FF', cardBgDark: '#2C1B47', sortOrder: 4, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
-  { id: 'area_family', name: '家庭', color: '#C2410C', cardBgLight: '#FED7AA', cardBgDark: '#3D2012', sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
+  { id: 'area_family', name: '家庭', color: '#0E7490', cardBgLight: '#CFFAFE', cardBgDark: '#11333D', sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null },
 ];
 
 const DEFAULT_SETTINGS = {

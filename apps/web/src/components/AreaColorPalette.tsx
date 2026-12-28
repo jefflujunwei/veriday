@@ -6,14 +6,17 @@ interface AreaColorPaletteProps {
   selectedColor: string;
   onSelect: (palette: { color: string; cardBgLight: string; cardBgDark: string }) => void;
   compact?: boolean;
+  usedColors?: string[];
 }
 
 export const AreaColorPalette: React.FC<AreaColorPaletteProps> = ({
   selectedColor,
   onSelect,
   compact = false,
+  usedColors = [],
 }) => {
   const normalizedSelected = selectedColor.trim().toLowerCase();
+  const usedSet = new Set(usedColors.map((c) => c.trim().toLowerCase()));
   const matchesPreset = AREA_COLOR_PRESETS.some(
     (p) => p.color.toLowerCase() === normalizedSelected,
   );
@@ -23,11 +26,12 @@ export const AreaColorPalette: React.FC<AreaColorPaletteProps> = ({
     <div className="flex flex-wrap items-center gap-1.5">
       {AREA_COLOR_PRESETS.map((preset) => {
         const active = preset.color.toLowerCase() === normalizedSelected;
+        const usedByOther = !active && usedSet.has(preset.color.toLowerCase());
         return (
           <button
             key={preset.name}
             type="button"
-            title={`${preset.name} (${preset.color})`}
+            title={`${preset.name} (${preset.color})${usedByOther ? ' · 已被其他领域使用' : ''}`}
             aria-label={preset.name}
             aria-pressed={active}
             onClick={() =>
@@ -38,7 +42,11 @@ export const AreaColorPalette: React.FC<AreaColorPaletteProps> = ({
               })
             }
             className={`${swatchSize} relative flex shrink-0 items-center justify-center rounded-full border-2 transition hover:scale-110 cursor-pointer ${
-              active ? 'scale-110 ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-card)]' : ''
+              active
+                ? 'scale-110 ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                : usedByOther
+                  ? 'opacity-50 hover:opacity-100'
+                  : ''
             }`}
             style={{
               backgroundColor: preset.color,
@@ -46,6 +54,12 @@ export const AreaColorPalette: React.FC<AreaColorPaletteProps> = ({
             }}
           >
             {active && <Check className="h-3.5 w-3.5 text-white stroke-[3] drop-shadow-xs" />}
+            {usedByOther && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border border-white bg-[var(--ink-muted)]"
+              />
+            )}
           </button>
         );
       })}

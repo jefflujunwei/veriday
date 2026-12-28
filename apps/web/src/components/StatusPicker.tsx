@@ -6,10 +6,60 @@ import {
   getCurrentCycleCompletionLog,
   isItemDone,
   type Item,
+  type Status,
 } from '@daybook/core';
 import { useDayBook } from '../store/DayBookContext';
 
 const STATUS_PICKER_EVENT = 'veriday:status-picker-open';
+
+function getContrastTextColor(hex: string): string {
+  const clean = hex.trim().replace(/^#/, '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return '#FFFFFF';
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.68 ? '#111827' : '#FFFFFF';
+}
+
+function getStatusBadgeStyle(status: Status, isOpen = false): {
+  style: React.CSSProperties;
+  isSolid: boolean;
+  dotColor: string;
+} {
+  // "未开始 (todo)" stays an opaque crisp framed pill so it reads immediately as pending/open;
+  // "进行中 / 交办中 (active)" and "已完成 / 已挂起 / 已取消 (done)" use solid vivid fill
+  // so status badges NEVER muddy into pastel Area card backgrounds.
+  const isSolid = status.groupType !== 'todo';
+  if (isSolid) {
+    const fg = getContrastTextColor(status.color);
+    return {
+      isSolid: true,
+      dotColor: fg,
+      style: {
+        backgroundColor: status.color,
+        color: fg,
+        borderColor: isOpen ? 'var(--ink-primary)' : 'rgba(255,255,255,0.42)',
+      },
+    };
+  }
+  return {
+    isSolid: false,
+    dotColor: status.color,
+    style: {
+      backgroundColor: 'var(--bg-card)',
+      color: status.color,
+      borderColor: status.color,
+    },
+  };
+}
 
 interface StatusPickerProps {
   item: Item;
@@ -123,6 +173,9 @@ export const StatusPicker: React.FC<StatusPickerProps> = ({
     });
   };
 
+  const badgeVisual = getStatusBadgeStyle(currentStatus, open);
+  const isCheckDone = currentStatus.id === STATUS_IDS.DONE;
+
   return (
     <>
       <button
@@ -132,27 +185,30 @@ export const StatusPicker: React.FC<StatusPickerProps> = ({
         data-drawer-keep-open="true"
         aria-haspopup="listbox"
         aria-expanded={open}
-        title="点击切换状态"
+        title={`当前状态：${currentStatus.name}（点击切换）`}
         onDragStart={(e) => {
           e.preventDefault();
           e.stopPropagation();
         }}
         onClick={handleToggle}
         onDoubleClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: `${currentStatus.color}22`,
-          color: currentStatus.color,
-          borderColor: open ? currentStatus.color : `${currentStatus.color}42`,
-        }}
-        className={`inline-flex shrink-0 items-center rounded-full border font-semibold leading-none transition hover:brightness-95 active:scale-[0.98] cursor-pointer select-none ${sizeClass} ${className}`}
+        style={badgeVisual.style}
+        className={`inline-flex shrink-0 items-center rounded-full border font-semibold leading-none shadow-2xs transition hover:brightness-95 active:scale-[0.98] cursor-pointer select-none ${sizeClass} ${className}`}
       >
-        <span
-          className="h-1.5 w-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: currentStatus.color }}
-        />
+        {isCheckDone ? (
+          <Check
+            className={`shrink-0 stroke-[3] ${size === 'xs' ? 'h-2.5 w-2.5' : 'h-3 w-3'}`}
+            style={{ color: badgeVisual.dotColor }}
+          />
+        ) : (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: badgeVisual.dotColor }}
+          />
+        )}
         <span className="whitespace-nowrap">{currentStatus.name}</span>
         <ChevronDown
-          className={`shrink-0 opacity-75 transition-transform ${
+          className={`shrink-0 opacity-85 transition-transform ${
             size === 'xs' ? 'h-2.5 w-2.5' : 'h-3 w-3'
           } ${open ? 'rotate-180' : ''}`}
         />
@@ -165,13 +221,15 @@ export const StatusPicker: React.FC<StatusPickerProps> = ({
             ref={menuRef}
             role="listbox"
             data-drawer-keep-open="true"
-            style={{ top: coords.top, left: coords.left, width: 152 }}
+            style={{ top: coords.top, left: coords.left, width: 164 }}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             className="fixed z-[85] journal-float rounded-2xl p-1.5 text-xs shadow-xl select-none space-y-0.5"
           >
             {activeStatuses.map((st) => {
               const selected = currentStatus.id === st.id;
+              const optVisual = getStatusBadgeStyle(st, false);
+              const optDoneCheck = st.id === STATUS_IDS.DONE;
               return (
                 <button
                   key={st.id}
@@ -183,23 +241,24 @@ export const StatusPicker: React.FC<StatusPickerProps> = ({
                     setOpen(false);
                     void changeItemStatus(item, st.id, occurrenceDate);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition cursor-pointer ${
                     selected
                       ? 'bg-[var(--bg-subtle)] font-semibold'
                       : 'hover:bg-[var(--bg-subtle)]/80'
                   }`}
                 >
                   <span
-                    className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                    style={{
-                      backgroundColor: `${st.color}20`,
-                      color: st.color,
-                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-none"
+                    style={optVisual.style}
                   >
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: st.color }}
-                    />
+                    {optDoneCheck ? (
+                      <Check className="h-2.5 w-2.5 shrink-0 stroke-[3]" />
+                    ) : (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: optVisual.dotColor }}
+                      />
+                    )}
                     {st.name}
                   </span>
                   {selected && (

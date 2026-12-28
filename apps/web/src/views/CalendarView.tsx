@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
   Flag,
@@ -9,6 +11,7 @@ import {
   Milestone,
   Plus,
   Repeat,
+  RotateCcw,
   UserRoundCheck,
   X,
 } from 'lucide-react';
@@ -76,6 +79,7 @@ export const CalendarView: React.FC = () => {
     getAreaCardSurface,
     moveRecurringOccurrence,
     updateItem,
+    reorderItems,
   } = useDayBook();
 
   const initParsed = parseDateStr(today);
@@ -91,7 +95,18 @@ export const CalendarView: React.FC = () => {
   const [focusedCardKey, setFocusedCardKey] = useState<string | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
   const [dragOverInbox, setDragOverInbox] = useState(false);
+  const [dragInsertHint, setDragInsertHint] = useState<{
+    date: string;
+    targetItemId: string;
+    position: 'before' | 'after';
+  } | null>(null);
   const [activeDrag, setActiveDrag] = useState<CalendarPointerDrag | null>(null);
+  const [wheelEdgeHint, setWheelEdgeHint] = useState<{
+    dir: 1 | -1;
+    progress: number;
+    targetLabel: string;
+  } | null>(null);
+  const [periodFlashBanner, setPeriodFlashBanner] = useState<string | null>(null);
 
   const calendarScrollRef = useRef<HTMLDivElement | null>(null);
   const initialTodayCenteredRef = useRef(false);
@@ -100,9 +115,16 @@ export const CalendarView: React.FC = () => {
     (CalendarPointerDrag & { startX: number; startY: number }) | null
   >(null);
   const activeDragRef = useRef<CalendarPointerDrag | null>(null);
+  const dragInsertHintRef = useRef<{
+    date: string;
+    targetItemId: string;
+    position: 'before' | 'after';
+  } | null>(null);
   const suppressNextClickRef = useRef(false);
   const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const wheelEdgeAccumRef = useRef(0);
+  const wheelHintClearTimerRef = useRef<number | null>(null);
+  const periodFlashTimerRef = useRef<number | null>(null);
   const lastPeriodFlipAtRef = useRef(0);
   const edgeScrollRafRef = useRef<number | null>(null);
   const hoverShiftTimerRef = useRef<number | null>(null);
@@ -208,17 +230,37 @@ export const CalendarView: React.FC = () => {
     for (const [, list] of map) {
       list.sort((a, b) => {
         if (a.done !== b.done) return a.done ? 1 : -1;
+        const oa = a.item.sortOrder;
+        const ob = b.item.sortOrder;
+        const hasA = typeof oa === 'number' && Number.isFinite(oa);
+        const hasB = typeof ob === 'number' && Number.isFinite(ob);
+        if (hasA && hasB && oa !== ob) return oa - ob;
+        if (hasA !== hasB) return hasA ? -1 : 1;
         return a.item.createdAt.localeCompare(b.item.createdAt);
       });
     }
     return map;
   }, [activeItems, completedDatesByItem, completedKeySet, filterAreaId, getEffectiveArea, statusMap, visibleDays]);
 
+  const entriesByDateRef = useRef(entriesByDate);
+  entriesByDateRef.current = entriesByDate;
+
   const periodRef = useRef({ calMode, viewYear, viewMonth, weekAnchor });
   periodRef.current = { calMode, viewYear, viewMonth, weekAnchor };
 
+  const flashPeriodLabel = useCallback((label: string) => {
+    setPeriodFlashBanner(label);
+    if (periodFlashTimerRef.current !== null) {
+      window.clearTimeout(periodFlashTimerRef.current);
+    }
+    periodFlashTimerRef.current = window.setTimeout(() => {
+      periodFlashTimerRef.current = null;
+      setPeriodFlashBanner(null);
+    }, 1200);
+  }, []);
+
   const shiftPeriod = useCallback(
-    (delta: number) => {
+    (delta: number, opts?: { flash?: boolean }) => {
       const cur = periodRef.current;
       if (cur.calMode === 'next7') {
         const next = addDays(today, delta * 7);
@@ -228,6 +270,7 @@ export const CalendarView: React.FC = () => {
         setWeekAnchor(next);
         setViewYear(p.year);
         setViewMonth(p.month);
+        if (opts?.flash) flashPeriodLabel(`${p.year}年${p.month}月`);
         return;
       }
       if (cur.calMode === 'week') {
@@ -237,6 +280,7 @@ export const CalendarView: React.FC = () => {
         setWeekAnchor(next);
         setViewYear(p.year);
         setViewMonth(p.month);
+        if (opts?.flash) flashPeriodLabel(`${p.year}年${p.month}月`);
         return;
       }
       const total = cur.viewYear * 12 + (cur.viewMonth - 1) + delta;
@@ -245,8 +289,9 @@ export const CalendarView: React.FC = () => {
       periodRef.current = { ...cur, viewYear: nextYear, viewMonth: nextMonth };
       setViewYear(nextYear);
       setViewMonth(nextMonth);
+      if (opts?.flash) flashPeriodLabel(`${nextYear}年${nextMonth}月`);
     },
-    [today],
+    [flashPeriodLabel, today],
   );
 
   const scrollTodayToCenter = useCallback((behavior: ScrollBehavior = 'auto'): boolean => {
@@ -342,22 +387,75 @@ export const CalendarView: React.FC = () => {
   };
 
   const commitDropOnDay = useCallback(
-    (itemId: string, draggedOccDate: string | null, dateStr: string) => {
+    (
+      itemId: string,
+      draggedOccDate: string | null,
+      dateStr: string,
+      insertHint?: { date: string; targetItemId: string; position: 'before' | 'after' } | null,
+      sourceDate?: string | null,
+    ) => {
       const item = activeItems.find((i) => i.id === itemId);
       if (!item) return;
 
-      if (item.recurrence) {
-        const fromDate = draggedOccDate || item.nextOccurrenceDate || today;
-        if (fromDate === dateStr) return;
-        void moveRecurringOccurrence(item.id, fromDate, dateStr);
+      const dayEntries = entriesByDateRef.current.get(dateStr) ?? [];
+      const computeOrderedIdsForDay = (): string[] | null => {
+        const baseIds = dayEntries.map((e) => e.item.id).filter((id) => id !== itemId);
+        if (!insertHint || insertHint.date !== dateStr) {
+          return null;
+        }
+        const targetIdx = baseIds.indexOf(insertHint.targetItemId);
+        if (targetIdx === -1) return null;
+        const insertAt = insertHint.position === 'before' ? targetIdx : targetIdx + 1;
+        const next = [...baseIds];
+        next.splice(insertAt, 0, itemId);
+        return next;
+      };
+
+      const isSameDay =
+        (Boolean(sourceDate) && sourceDate === dateStr) ||
+        (item.recurrence
+          ? (draggedOccDate || item.nextOccurrenceDate || today) === dateStr
+          : item.startDate === dateStr && item.dueDate === dateStr);
+
+      // Same-day vertical reordering (drag up/down within the same day cell!)
+      if (isSameDay) {
+        const ordered = computeOrderedIdsForDay();
+        if (ordered && ordered.length > 1) {
+          const prevOrder = dayEntries.map((e) => e.item.id);
+          const changed = ordered.some((id, idx) => prevOrder[idx] !== id);
+          if (changed) {
+            void reorderItems(ordered);
+          }
+        }
         return;
       }
 
-      if (item.startDate === dateStr && item.dueDate === dateStr) return;
+      if (item.recurrence) {
+        const fromDate = draggedOccDate || item.nextOccurrenceDate || today;
+        if (fromDate !== dateStr) {
+          void moveRecurringOccurrence(item.id, fromDate, dateStr);
+        }
+        const ordered = computeOrderedIdsForDay();
+        if (ordered && ordered.length > 1) {
+          void reorderItems(ordered);
+        }
+        return;
+      }
 
       const prevStart = item.startDate;
       const prevDue = item.dueDate;
-      void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
+      const ordered = computeOrderedIdsForDay();
+      if (ordered && ordered.length > 1) {
+        const targetIndex = ordered.indexOf(itemId);
+        const nextSortOrder = (targetIndex + 1) * 100;
+        void updateItem(item.id, {
+          startDate: dateStr,
+          dueDate: dateStr,
+          sortOrder: nextSortOrder,
+        }).then(() => reorderItems(ordered));
+      } else {
+        void updateItem(item.id, { startDate: dateStr, dueDate: dateStr });
+      }
       showToast(`已将「${item.title || '事项'}」排期至 ${formatChineseDate(dateStr)}`, {
         undoLabel: '撤销',
         onUndo: () =>
@@ -367,7 +465,7 @@ export const CalendarView: React.FC = () => {
           }),
       });
     },
-    [activeItems, moveRecurringOccurrence, showToast, today, updateItem],
+    [activeItems, moveRecurringOccurrence, reorderItems, showToast, today, updateItem],
   );
 
   const commitDropOnInbox = useCallback(
@@ -400,6 +498,8 @@ export const CalendarView: React.FC = () => {
     if (!el) {
       setDragOverDate(null);
       setDragOverInbox(false);
+      dragInsertHintRef.current = null;
+      setDragInsertHint(null);
       return { day: null as string | null, inbox: false, shiftDir: 0 };
     }
     const shiftBtn = el.closest?.('[data-calendar-shift]') as HTMLElement | null;
@@ -407,24 +507,71 @@ export const CalendarView: React.FC = () => {
 
     const dayEl = el.closest?.('[data-calendar-day]') as HTMLElement | null;
     if (dayEl?.dataset.calendarDay) {
-      setDragOverDate(dayEl.dataset.calendarDay);
+      const dayStr = dayEl.dataset.calendarDay;
+      setDragOverDate(dayStr);
       setDragOverInbox(false);
-      return { day: dayEl.dataset.calendarDay, inbox: false, shiftDir };
+
+      // Compute exact vertical insertion slot inside this day's card stack for within-day reordering
+      const draggingItemId = activeDragRef.current?.itemId ?? null;
+      const cardEls = Array.from(dayEl.querySelectorAll<HTMLElement>('[data-card-item-id]')).filter(
+        (c) => c.dataset.cardItemId && c.dataset.cardItemId !== draggingItemId,
+      );
+      let nextHint: { date: string; targetItemId: string; position: 'before' | 'after' } | null = null;
+      if (cardEls.length > 0) {
+        let placed = false;
+        for (const c of cardEls) {
+          const rect = c.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          if (y < midY) {
+            nextHint = {
+              date: dayStr,
+              targetItemId: c.dataset.cardItemId!,
+              position: 'before',
+            };
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          const last = cardEls[cardEls.length - 1];
+          nextHint = {
+            date: dayStr,
+            targetItemId: last.dataset.cardItemId!,
+            position: 'after',
+          };
+        }
+      }
+      const prevHint = dragInsertHintRef.current;
+      if (
+        prevHint?.date !== nextHint?.date ||
+        prevHint?.targetItemId !== nextHint?.targetItemId ||
+        prevHint?.position !== nextHint?.position
+      ) {
+        dragInsertHintRef.current = nextHint;
+        setDragInsertHint(nextHint);
+      }
+
+      return { day: dayStr, inbox: false, shiftDir };
     }
     const inboxEl = el.closest?.('[data-calendar-inbox="true"]');
     if (inboxEl) {
       setDragOverDate(null);
       setDragOverInbox(true);
+      dragInsertHintRef.current = null;
+      setDragInsertHint(null);
       return { day: null, inbox: true, shiftDir };
     }
     setDragOverDate(null);
     setDragOverInbox(false);
+    dragInsertHintRef.current = null;
+    setDragInsertHint(null);
     return { day: null, inbox: false, shiftDir };
   }, []);
 
   const clearPointerDragState = useCallback((suppressClick: boolean) => {
     pendingDragRef.current = null;
     activeDragRef.current = null;
+    dragInsertHintRef.current = null;
     wheelEdgeAccumRef.current = 0;
     hoverShiftDirRef.current = 0;
     if (hoverShiftTimerRef.current !== null) {
@@ -440,6 +587,7 @@ export const CalendarView: React.FC = () => {
     setActiveDrag(null);
     setDragOverDate(null);
     setDragOverInbox(false);
+    setDragInsertHint(null);
     if (suppressClick) {
       suppressNextClickRef.current = true;
       window.setTimeout(() => {
@@ -547,14 +695,107 @@ export const CalendarView: React.FC = () => {
       }
     };
 
-    const onWheel = (e: WheelEvent) => {
-      if (!activeDragRef.current) return;
-      e.preventDefault();
+    const getAdjacentLabelRef = (dir: 1 | -1) => {
+      const cur = periodRef.current;
+      if (cur.calMode === 'month') {
+        const total = cur.viewYear * 12 + (cur.viewMonth - 1) + dir;
+        const ny = Math.floor(total / 12);
+        const nm = (((total % 12) + 12) % 12) + 1;
+        return `${ny}年${nm}月`;
+      }
+      const base = cur.calMode === 'next7' ? today : cur.weekAnchor;
+      const next = addDays(base, dir * 7);
+      const p = parseDateStr(next);
+      return `${p.year}年${p.month}月`;
+    };
 
-      const dy = e.deltaY;
-      if (dy === 0) return;
+    const scheduleWheelHintClear = () => {
+      if (wheelHintClearTimerRef.current !== null) {
+        window.clearTimeout(wheelHintClearTimerRef.current);
+      }
+      wheelHintClearTimerRef.current = window.setTimeout(() => {
+        wheelHintClearTimerRef.current = null;
+        wheelEdgeAccumRef.current = 0;
+        setWheelEdgeHint(null);
+      }, 620);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const rawDy =
+        e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY;
+      if (rawDy === 0) return;
 
       const scrollEl = calendarScrollRef.current;
+      const isDragging = Boolean(activeDragRef.current);
+
+      // 1) Free wheel scrolling inside the Month calendar grid:
+      //    Normal scroll inside the month stays native; overscrolling past top/bottom edge
+      //    beyond a deliberate threshold automatically flips to the previous / next month.
+      if (!isDragging) {
+        if (!scrollEl || calModeRef.current !== 'month') return;
+        const target = e.target as Node | null;
+        if (!target || !scrollEl.contains(target)) return;
+
+        const atTop = scrollEl.scrollTop <= 2;
+        const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+        const overscrollingDown = rawDy > 0 && atBottom;
+        const overscrollingUp = rawDy < 0 && atTop;
+
+        if (!overscrollingDown && !overscrollingUp) {
+          if (wheelEdgeAccumRef.current !== 0) {
+            wheelEdgeAccumRef.current = 0;
+            setWheelEdgeHint(null);
+          }
+          return;
+        }
+
+        // Prevent scroll chaining to outer containers while accumulating edge overscroll
+        e.preventDefault();
+        const now = Date.now();
+        const cooldownMs = 580;
+        if (now - lastPeriodFlipAtRef.current < cooldownMs) {
+          return;
+        }
+
+        const dir: 1 | -1 = overscrollingDown ? 1 : -1;
+        const sameDir =
+          (dir > 0 && wheelEdgeAccumRef.current >= 0) ||
+          (dir < 0 && wheelEdgeAccumRef.current <= 0);
+        // Clamp each single wheel tick so one giant trackpad burst doesn't skip without feedback
+        const clampedStep = Math.sign(rawDy) * Math.min(Math.abs(rawDy), 140);
+        wheelEdgeAccumRef.current = sameDir ? wheelEdgeAccumRef.current + clampedStep : clampedStep;
+
+        const threshold = 240;
+        const progress = Math.min(1, Math.abs(wheelEdgeAccumRef.current) / threshold);
+        const targetLabel = getAdjacentLabelRef(dir);
+
+        if (Math.abs(wheelEdgeAccumRef.current) >= threshold) {
+          wheelEdgeAccumRef.current = 0;
+          lastPeriodFlipAtRef.current = now;
+          if (wheelHintClearTimerRef.current !== null) {
+            window.clearTimeout(wheelHintClearTimerRef.current);
+            wheelHintClearTimerRef.current = null;
+          }
+          setWheelEdgeHint(null);
+          shiftPeriodRef.current(dir, { flash: true });
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              if (calendarScrollRef.current) {
+                calendarScrollRef.current.scrollTop =
+                  dir > 0 ? 0 : calendarScrollRef.current.scrollHeight;
+              }
+            });
+          });
+        } else {
+          setWheelEdgeHint({ dir, progress, targetLabel });
+          scheduleWheelHintClear();
+        }
+        return;
+      }
+
+      // 2) Drag + Wheel simultaneous scrolling & period flipping
+      e.preventDefault();
+      const dy = rawDy;
       const canScrollDown =
         scrollEl !== null && scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 2;
       const canScrollUp = scrollEl !== null && scrollEl.scrollTop > 2;
@@ -562,9 +803,11 @@ export const CalendarView: React.FC = () => {
       if (dy > 0 && canScrollDown && scrollEl) {
         scrollEl.scrollTop += dy;
         wheelEdgeAccumRef.current = 0;
+        setWheelEdgeHint(null);
       } else if (dy < 0 && canScrollUp && scrollEl) {
         scrollEl.scrollTop += dy;
         wheelEdgeAccumRef.current = 0;
+        setWheelEdgeHint(null);
       } else {
         // At top/bottom edge (or in week view with no scrollbars): wheel flips to next/prev week or month!
         const sameDir =
@@ -578,10 +821,11 @@ export const CalendarView: React.FC = () => {
           Math.abs(wheelEdgeAccumRef.current) >= threshold &&
           now - lastPeriodFlipAtRef.current >= cooldownMs
         ) {
-          const dir = wheelEdgeAccumRef.current > 0 ? 1 : -1;
+          const dir: 1 | -1 = wheelEdgeAccumRef.current > 0 ? 1 : -1;
           wheelEdgeAccumRef.current = 0;
           lastPeriodFlipAtRef.current = now;
-          shiftPeriodRef.current(dir);
+          setWheelEdgeHint(null);
+          shiftPeriodRef.current(dir, { flash: true });
           if (scrollEl) {
             window.requestAnimationFrame(() => {
               scrollEl.scrollTop = dir > 0 ? 0 : scrollEl.scrollHeight;
@@ -606,9 +850,16 @@ export const CalendarView: React.FC = () => {
         return;
       }
       const hit = hitTestCalendarTarget(e.clientX, e.clientY);
+      const insertHint = dragInsertHintRef.current;
       clearPointerDragState(true);
       if (hit.day) {
-        commitDropOnDayRef.current(drag.itemId, drag.occDate, hit.day);
+        commitDropOnDayRef.current(
+          drag.itemId,
+          drag.occDate,
+          hit.day,
+          insertHint,
+          drag.sourceDate,
+        );
       } else if (hit.inbox) {
         commitDropOnInboxRef.current(drag.itemId);
       }
@@ -639,9 +890,17 @@ export const CalendarView: React.FC = () => {
       window.removeEventListener('blur', onCancel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
+      if (wheelHintClearTimerRef.current !== null) {
+        window.clearTimeout(wheelHintClearTimerRef.current);
+        wheelHintClearTimerRef.current = null;
+      }
+      if (periodFlashTimerRef.current !== null) {
+        window.clearTimeout(periodFlashTimerRef.current);
+        periodFlashTimerRef.current = null;
+      }
       clearPointerDragState(false);
     };
-  }, [clearPointerDragState, hitTestCalendarTarget]);
+  }, [clearPointerDragState, hitTestCalendarTarget, today]);
 
   const beginCardPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -677,6 +936,20 @@ export const CalendarView: React.FC = () => {
     };
   };
 
+  const todayParsed = parseDateStr(today);
+  const monthOffset = (viewYear - todayParsed.year) * 12 + (viewMonth - todayParsed.month);
+  const isViewingOtherMonth = calMode === 'month' && monthOffset !== 0;
+  const monthOffsetBadge =
+    monthOffset === 0
+      ? '本月'
+      : monthOffset === 1
+        ? '下个月'
+        : monthOffset === -1
+          ? '上个月'
+          : monthOffset > 1
+            ? `${monthOffset} 个月后`
+            : `${Math.abs(monthOffset)} 个月前`;
+
   const weekdayHeaders =
     calMode === 'next7'
       ? visibleDays.map((d) => formatChineseDate(d))
@@ -689,9 +962,40 @@ export const CalendarView: React.FC = () => {
       {/* Top Command Toolbar (Notion Ultimate Brain style) */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
+          <h1
+            className={`text-xl font-bold tracking-tight tabular-nums transition-colors ${
+              isViewingOtherMonth ? 'text-[#B45309] dark:text-[#FBBF24]' : 'text-[var(--ink-primary)]'
+            }`}
+          >
             {calMode === 'next7' ? '未来 7 天排期' : `${viewYear}年${viewMonth}月`}
           </h1>
+
+          {calMode === 'month' && (
+            isViewingOtherMonth ? (
+              <div
+                data-calendar-month-badge="other"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#D97706]/50 bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#92400E] shadow-2xs dark:border-[#F59E0B]/40 dark:bg-[#451A03]/70 dark:text-[#FDE68A]"
+              >
+                <span>非本月 · {monthOffsetBadge}</span>
+                <button
+                  type="button"
+                  onClick={jumpToday}
+                  className="inline-flex items-center gap-0.5 rounded-full bg-[#D97706] px-1.5 py-0.5 text-[10.5px] font-semibold text-white hover:bg-[#B45309] transition cursor-pointer"
+                  title={`回到本月（${todayParsed.year}年${todayParsed.month}月）`}
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  回本月
+                </button>
+              </div>
+            ) : (
+              <span
+                data-calendar-month-badge="current"
+                className="inline-flex items-center rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]"
+              >
+                本月
+              </span>
+            )
+          )}
 
           {/* Month / Week / Next 7 Days tabs */}
           <div className="inline-flex rounded-xl bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
@@ -962,7 +1266,23 @@ export const CalendarView: React.FC = () => {
         )}
 
         {/* Full-Width Calendar Grid */}
-        <div className="journal-card flex-1 min-h-0 overflow-hidden rounded-2xl flex flex-col">
+        <div className="journal-card relative flex-1 min-h-0 overflow-hidden rounded-2xl flex flex-col">
+          {isViewingOtherMonth && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#D97706]/30 bg-[#FEF3C7]/75 px-3 py-1 text-xs font-medium text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#451A03]/55 dark:text-[#FDE68A]">
+              <span className="truncate">
+                正在查看 <strong>{viewYear}年{viewMonth}月</strong>（{monthOffsetBadge} · 非当前月）
+              </span>
+              <button
+                type="button"
+                onClick={jumpToday}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#D97706] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#B45309] transition cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                回到 {todayParsed.month}月（今天）
+              </button>
+            </div>
+          )}
+
           <div
             className={`${
               calMode === 'month' ? 'grid' : 'hidden md:grid'
@@ -1130,103 +1450,132 @@ export const CalendarView: React.FC = () => {
 
                       const isDraggingThis =
                         activeDrag?.itemId === item.id && activeDrag.sourceDate === d;
+                      const showInsertBefore =
+                        Boolean(activeDrag) &&
+                        dragInsertHint?.date === d &&
+                        dragInsertHint.targetItemId === item.id &&
+                        dragInsertHint.position === 'before';
+                      const showInsertAfter =
+                        Boolean(activeDrag) &&
+                        dragInsertHint?.date === d &&
+                        dragInsertHint.targetItemId === item.id &&
+                        dragInsertHint.position === 'after';
 
                       return (
-                        <div
-                          key={cardKey}
-                          data-item-card={`${item.id}::${isRecurringInstance ? d : ''}`}
-                          onPointerDown={(e) =>
-                            beginCardPointerDown(
-                              e,
-                              item,
-                              surface,
-                              Boolean(area),
-                              isRecurringInstance ? d : null,
-                              d,
-                            )
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (suppressNextClickRef.current) return;
-                            setFocusedCardKey(cardKey);
-                            openItemDrawer(item.id, isRecurringInstance ? d : null);
-                          }}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setFocusedCardKey(cardKey);
-                            setContextMenu({
-                              item,
-                              occurrenceDate: isRecurringInstance ? d : undefined,
-                              x: e.clientX,
-                              y: e.clientY,
-                            });
-                          }}
-                          style={{
-                            backgroundColor: surface.bg,
-                            borderTopColor: isSelected ? surface.accent : surface.border,
-                            borderRightColor: isSelected ? surface.accent : surface.border,
-                            borderBottomColor: isSelected ? surface.accent : surface.border,
-                            borderLeftColor: area
-                              ? surface.accent
-                              : isSelected
-                                ? surface.accent
-                                : surface.border,
-                            borderLeftWidth: area ? 3 : 1,
-                          }}
-                          className={`group/card relative min-w-0 overflow-hidden cursor-grab active:cursor-grabbing select-none rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.05)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.1)] ${
-                            isSelected ? 'ring-2 ring-offset-0' : ''
-                          } ${isDraggingThis ? 'opacity-35 ring-1 ring-dashed ring-[var(--accent)]' : done ? 'opacity-60' : ''}`}
-                        >
+                        <div key={cardKey} data-card-item-id={item.id} className="relative">
+                          {showInsertBefore && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -top-1.5 left-0 right-0 z-10 flex items-center"
+                            >
+                              <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                              <span className="h-0.5 flex-1 rounded-full bg-[var(--accent)]" />
+                            </div>
+                          )}
                           <div
-                            title={item.title || '未命名事项...'}
-                            className={`min-w-0 truncate text-[12.5px] font-semibold leading-snug ${
-                              done
-                                ? 'line-through text-[var(--ink-muted)]'
-                                : item.title
-                                  ? 'text-[var(--ink-primary)]'
-                                  : 'italic text-[var(--ink-muted)]'
-                            }`}
+                            data-item-card={`${item.id}::${isRecurringInstance ? d : ''}`}
+                            onPointerDown={(e) =>
+                              beginCardPointerDown(
+                                e,
+                                item,
+                                surface,
+                                Boolean(area),
+                                isRecurringInstance ? d : null,
+                                d,
+                              )
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (suppressNextClickRef.current) return;
+                              setFocusedCardKey(cardKey);
+                              openItemDrawer(item.id, isRecurringInstance ? d : null);
+                            }}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setFocusedCardKey(cardKey);
+                              setContextMenu({
+                                item,
+                                occurrenceDate: isRecurringInstance ? d : undefined,
+                                x: e.clientX,
+                                y: e.clientY,
+                              });
+                            }}
+                            style={{
+                              backgroundColor: surface.bg,
+                              borderTopColor: isSelected ? surface.accent : surface.border,
+                              borderRightColor: isSelected ? surface.accent : surface.border,
+                              borderBottomColor: isSelected ? surface.accent : surface.border,
+                              borderLeftColor: area
+                                ? surface.accent
+                                : isSelected
+                                  ? surface.accent
+                                  : surface.border,
+                              borderLeftWidth: area ? 4 : 1,
+                            }}
+                            className={`group/card relative min-w-0 overflow-hidden cursor-grab active:cursor-grabbing select-none rounded-xl border p-2 transition-all shadow-[0_1px_2px_rgba(64,48,32,0.06)] hover:shadow-[0_3px_10px_rgba(64,48,32,0.12)] ${
+                              isSelected ? 'ring-2 ring-offset-0' : ''
+                            } ${isDraggingThis ? 'opacity-35 ring-1 ring-dashed ring-[var(--accent)]' : done ? 'opacity-72' : ''}`}
                           >
-                            {item.title || '未命名事项...'}
+                            <div
+                              title={item.title || '未命名事项...'}
+                              className={`min-w-0 truncate text-[12.5px] font-semibold leading-snug ${
+                                done
+                                  ? 'line-through text-[var(--ink-muted)]'
+                                  : item.title
+                                    ? 'text-[var(--ink-primary)]'
+                                    : 'italic text-[var(--ink-muted)]'
+                              }`}
+                            >
+                              {item.title || '未命名事项...'}
+                            </div>
+
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              <StatusPicker
+                                item={item}
+                                occurrenceDate={isRecurringInstance ? d : undefined}
+                                size="xs"
+                              />
+
+                              {item.assignee && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-card)]/90 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] shadow-2xs">
+                                  <UserRoundCheck className="h-2.5 w-2.5" />
+                                  {item.assignee}
+                                </span>
+                              )}
+
+                              {prioColor && !done && (
+                                <span
+                                  title={`优先级：${item.priority}`}
+                                  className="inline-flex items-center"
+                                  style={{ color: prioColor }}
+                                >
+                                  <Flag className="h-2.5 w-2.5 fill-current" />
+                                </span>
+                              )}
+
+                              {isRecurringInstance && (
+                                <Repeat className="h-2.5 w-2.5 text-[var(--sage)]" />
+                              )}
+                            </div>
+
+                            {project && (
+                              <div className="mt-1 flex items-center gap-1 truncate text-[10px] text-[var(--ink-muted)]">
+                                <FolderKanban className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">{project.name}</span>
+                              </div>
+                            )}
                           </div>
-
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                            <StatusPicker
-                              item={item}
-                              occurrenceDate={isRecurringInstance ? d : undefined}
-                              size="xs"
-                            />
-
-                            {item.assignee && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-card)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                                <UserRoundCheck className="h-2.5 w-2.5" />
-                                {item.assignee}
-                              </span>
-                            )}
-
-                            {prioColor && !done && (
-                              <span
-                                title={`优先级：${item.priority}`}
-                                className="inline-flex items-center"
-                                style={{ color: prioColor }}
-                              >
-                                <Flag className="h-2.5 w-2.5 fill-current" />
-                              </span>
-                            )}
-
-                            {isRecurringInstance && (
-                              <Repeat className="h-2.5 w-2.5 text-[var(--sage)]" />
-                            )}
-                          </div>
-
-                          {project && (
-                            <div className="mt-1 flex items-center gap-1 truncate text-[10px] text-[var(--ink-muted)]">
-                              <FolderKanban className="h-2.5 w-2.5 shrink-0" />
-                              <span className="truncate">{project.name}</span>
+                          {showInsertAfter && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -bottom-1.5 left-0 right-0 z-10 flex items-center"
+                            >
+                              <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                              <span className="h-0.5 flex-1 rounded-full bg-[var(--accent)]" />
                             </div>
                           )}
                         </div>
@@ -1238,6 +1587,41 @@ export const CalendarView: React.FC = () => {
               })}
             </div>
           </div>
+
+          {/* Edge-scroll threshold progress indicator (free wheel cross-month scrolling) */}
+          {wheelEdgeHint && (
+            <div
+              aria-live="polite"
+              className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[var(--accent)]/40 bg-[var(--bg-card)]/95 px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] shadow-lg backdrop-blur-xs ${
+                wheelEdgeHint.dir > 0 ? 'bottom-3' : 'top-12'
+              }`}
+            >
+              {wheelEdgeHint.dir > 0 ? (
+                <ArrowDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+              ) : (
+                <ArrowUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+              )}
+              <span>
+                继续{wheelEdgeHint.dir > 0 ? '向下' : '向上'}滚动切换至 {wheelEdgeHint.targetLabel}
+              </span>
+              <span className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <span
+                  className="block h-full rounded-full bg-[var(--accent)] transition-[width] duration-75"
+                  style={{ width: `${Math.round(wheelEdgeHint.progress * 100)}%` }}
+                />
+              </span>
+            </div>
+          )}
+
+          {/* Transient month-switch banner */}
+          {periodFlashBanner && (
+            <div
+              data-calendar-period-flash="true"
+              className="pointer-events-none absolute left-1/2 top-12 z-30 -translate-x-1/2 rounded-full bg-[var(--ink-primary)]/90 px-4 py-1.5 text-xs font-semibold text-[var(--bg-card)] shadow-lg backdrop-blur-xs"
+            >
+              已切换至 {periodFlashBanner}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1258,7 +1642,7 @@ export const CalendarView: React.FC = () => {
               borderRightColor: activeDrag.accent,
               borderBottomColor: activeDrag.accent,
               borderLeftColor: activeDrag.accent,
-              borderLeftWidth: activeDrag.hasArea ? 3 : 1,
+              borderLeftWidth: activeDrag.hasArea ? 4 : 1,
             }}
             className="pointer-events-none fixed z-[80] rounded-xl border p-2 shadow-[0_14px_32px_rgba(32,48,40,0.24)] ring-1 ring-[var(--accent)]/40"
           >
@@ -1268,10 +1652,12 @@ export const CalendarView: React.FC = () => {
             <div className="mt-1 flex items-center justify-between gap-1 text-[10px] font-medium text-[var(--accent)]">
               <span className="truncate">
                 {dragOverDate
-                  ? `松手排期至 ${formatChineseDate(dragOverDate)}`
+                  ? dragOverDate === activeDrag.sourceDate
+                    ? '松手调整今日排序'
+                    : `松手排期至 ${formatChineseDate(dragOverDate)}`
                   : dragOverInbox
                     ? '松手移回无日期收件箱'
-                    : '滚轮可滚动 / 翻周'}
+                    : '滚轮可滚动 / 跨月'}
               </span>
               <span className="shrink-0 text-[9.5px] text-[var(--ink-muted)]">Esc</span>
             </div>

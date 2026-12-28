@@ -403,4 +403,78 @@ describe('DayBook private sync server', () => {
       db.close();
     }
   });
+
+  it('persists and syncs Item.sortOrder for within-day vertical reordering', async () => {
+    const dataDir = makeTempDir();
+    const { app, db, stopScheduler } = await createServerApp({
+      dataDir,
+      authSecret: 'sort-secret',
+    });
+
+    try {
+      const authHeaders = { authorization: 'Bearer sort-secret' };
+      const initial = await app.inject({
+        method: 'GET',
+        url: '/api/sync/pull?since=0',
+        headers: authHeaders,
+      });
+      const baseSeq = initial.json().latestSeq as number;
+
+      const baseItem: Omit<Item, 'id' | 'title' | 'sortOrder'> = {
+        notesMd: '',
+        statusId: STATUS_IDS.TODO,
+        priority: 'medium',
+        assignee: null,
+        areaId: 'area_work',
+        projectId: null,
+        startDate: '2026-12-28',
+        dueDate: '2026-12-28',
+        recurrence: null,
+        nextOccurrenceDate: null,
+        completedAt: null,
+        createdAt: '2026-12-28T01:00:00.000Z',
+        updatedAt: '2026-12-28T01:00:00.000Z',
+        archivedAt: null,
+        deletedAt: null,
+      };
+
+      const itemA: Item = { ...baseItem, id: 'item_order_a', title: '重要事项A', sortOrder: 200 };
+      const itemB: Item = { ...baseItem, id: 'item_order_b', title: '置顶事项B', sortOrder: 100 };
+
+      const push = await app.inject({
+        method: 'POST',
+        url: '/api/sync/push',
+        headers: authHeaders,
+        payload: {
+          deviceId: 'win-pc',
+          changes: {
+            statuses: [],
+            areas: [],
+            projects: [],
+            items: [itemA, itemB],
+            subtasks: [],
+            completionLogs: [],
+            attachments: [],
+          },
+        },
+      });
+      expect(push.statusCode).toBe(200);
+      expect(push.json().appliedCount).toBe(2);
+
+      const pull = await app.inject({
+        method: 'GET',
+        url: `/api/sync/pull?since=${baseSeq}`,
+        headers: authHeaders,
+      });
+      expect(pull.statusCode).toBe(200);
+      const pulledItems = pull.json().changes.items as Item[];
+      const map = new Map(pulledItems.map((i) => [i.id, i.sortOrder]));
+      expect(map.get('item_order_a')).toBe(200);
+      expect(map.get('item_order_b')).toBe(100);
+    } finally {
+      stopScheduler();
+      await app.close();
+      db.close();
+    }
+  });
 });

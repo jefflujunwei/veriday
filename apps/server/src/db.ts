@@ -126,6 +126,7 @@ export class DayBookServerDb {
         recurrence_json TEXT,
         next_occurrence_date TEXT,
         completed_at TEXT,
+        sort_order REAL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         archived_at TEXT,
@@ -210,6 +211,9 @@ export class DayBookServerDb {
     }
     if (!itemCols.includes('archived_at')) {
       this.db.exec('ALTER TABLE items ADD COLUMN archived_at TEXT');
+    }
+    if (!itemCols.includes('sort_order')) {
+      this.db.exec('ALTER TABLE items ADD COLUMN sort_order REAL');
     }
     const projCols = (
       this.db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>
@@ -495,6 +499,10 @@ export class DayBookServerDb {
       recurrence: r.recurrence_json ? JSON.parse(String(r.recurrence_json)) : null,
       nextOccurrenceDate: r.next_occurrence_date ? String(r.next_occurrence_date) : null,
       completedAt: r.completed_at ? String(r.completed_at) : null,
+      sortOrder:
+        r.sort_order !== null && r.sort_order !== undefined && Number.isFinite(Number(r.sort_order))
+          ? Number(r.sort_order)
+          : null,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
       archivedAt: r.archived_at ? String(r.archived_at) : null,
@@ -666,8 +674,8 @@ export class DayBookServerDb {
         INSERT INTO items(
           id, title, notes_md, status_id, priority, assignee, area_id, project_id,
           start_date, due_date, recurrence_json,
-          next_occurrence_date, completed_at, created_at, updated_at, archived_at, deleted_at, sync_seq
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          next_occurrence_date, completed_at, sort_order, created_at, updated_at, archived_at, deleted_at, sync_seq
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           notes_md = excluded.notes_md,
@@ -681,6 +689,7 @@ export class DayBookServerDb {
           recurrence_json = excluded.recurrence_json,
           next_occurrence_date = excluded.next_occurrence_date,
           completed_at = excluded.completed_at,
+          sort_order = excluded.sort_order,
           updated_at = excluded.updated_at,
           archived_at = excluded.archived_at,
           deleted_at = excluded.deleted_at,
@@ -706,6 +715,7 @@ export class DayBookServerDb {
             merged.recurrence ? JSON.stringify(merged.recurrence) : null,
             merged.nextOccurrenceDate,
             merged.completedAt,
+            merged.sortOrder ?? null,
             merged.createdAt,
             finalUpdatedAt,
             merged.archivedAt ?? null,

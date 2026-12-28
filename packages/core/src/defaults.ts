@@ -10,7 +10,7 @@ import type {
 export const APP_NAME = '派序';
 export const APP_ENGLISH_NAME = 'veriday';
 export const APP_DISPLAY_NAME = '派序 veriday';
-export const APP_VERSION = '0.5.8';
+export const APP_VERSION = '0.5.9';
 
 const SEED_EPOCH = '2026-01-01T00:00:00.000Z';
 
@@ -27,7 +27,7 @@ export const DEFAULT_STATUSES: Status[] = [
     id: STATUS_IDS.TODO,
     name: '待办',
     groupType: 'todo',
-    color: '#C86D6D',
+    color: '#D9383A',
     sortOrder: 0,
     isSystem: true,
     updatedAt: SEED_EPOCH,
@@ -37,7 +37,7 @@ export const DEFAULT_STATUSES: Status[] = [
     id: STATUS_IDS.DOING,
     name: '进行中',
     groupType: 'active',
-    color: '#4E7CA6',
+    color: '#2563EB',
     sortOrder: 1,
     isSystem: true,
     updatedAt: SEED_EPOCH,
@@ -47,7 +47,7 @@ export const DEFAULT_STATUSES: Status[] = [
     id: STATUS_IDS.DELEGATED,
     name: '交办中',
     groupType: 'active',
-    color: '#C96A4B',
+    color: '#C25E00',
     sortOrder: 2,
     isSystem: true,
     updatedAt: SEED_EPOCH,
@@ -57,7 +57,7 @@ export const DEFAULT_STATUSES: Status[] = [
     id: STATUS_IDS.DONE,
     name: '已完成',
     groupType: 'done',
-    color: '#5C8A6D',
+    color: '#059669',
     sortOrder: 3,
     isSystem: true,
     updatedAt: SEED_EPOCH,
@@ -67,12 +67,29 @@ export const DEFAULT_STATUSES: Status[] = [
     id: STATUS_IDS.CANCELLED,
     name: '已取消',
     groupType: 'done',
-    color: '#9B9186',
+    color: '#64748B',
     sortOrder: 4,
     isSystem: true,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
   },
+];
+
+/**
+ * Distinct high-contrast color presets for Status pills (ordered by perceptual separation
+ * so custom statuses never collide visually with system statuses).
+ */
+export const STATUS_COLOR_PRESETS: Array<{ name: string; color: string }> = [
+  { name: '鲜红（待办）', color: '#D9383A' },
+  { name: '亮蓝（进行中）', color: '#2563EB' },
+  { name: '琥珀橙（交办）', color: '#C25E00' },
+  { name: '翡翠绿（完成）', color: '#059669' },
+  { name: '冷灰（取消）', color: '#64748B' },
+  { name: '紫罗兰（挂起）', color: '#7C3AED' },
+  { name: '青碧（等待）', color: '#0891B2' },
+  { name: '玫红（加急）', color: '#DB2777' },
+  { name: '靛蓝（评审）', color: '#4F46E5' },
+  { name: '橄榄金（复核）', color: '#A16207' },
 ];
 
 export interface AreaColorPreset {
@@ -85,16 +102,16 @@ export interface AreaColorPreset {
 export const AREA_COLOR_PRESETS: AreaColorPreset[] = [
   { name: '钴蓝', color: '#1D4ED8', cardBgLight: '#DBEAFE', cardBgDark: '#172A4A' },
   { name: '翠绿', color: '#047857', cardBgLight: '#D1FAE5', cardBgDark: '#123328' },
-  { name: '琥珀金', color: '#B45309', cardBgLight: '#FDE68A', cardBgDark: '#3A2A10' },
+  { name: '明阳黄', color: '#A16207', cardBgLight: '#FEF08A', cardBgDark: '#393010' },
   { name: '朱砂红', color: '#BE123C', cardBgLight: '#FECDD3', cardBgDark: '#3E1722' },
   { name: '紫罗兰', color: '#6D28D9', cardBgLight: '#E9D5FF', cardBgDark: '#2C1B47' },
-  { name: '活力橙', color: '#C2410C', cardBgLight: '#FED7AA', cardBgDark: '#3D2012' },
   { name: '湖青蓝', color: '#0E7490', cardBgLight: '#CFFAFE', cardBgDark: '#11333D' },
+  { name: '活力橙', color: '#C2410C', cardBgLight: '#FED7AA', cardBgDark: '#3D2012' },
   { name: '玫红粉', color: '#BE185D', cardBgLight: '#FBCFE8', cardBgDark: '#3D182E' },
   { name: '靛青蓝', color: '#4338CA', cardBgLight: '#E0E7FF', cardBgDark: '#1F214A' },
   { name: '青柠绿', color: '#4D7C0F', cardBgLight: '#D9F99D', cardBgDark: '#233312' },
   { name: '碧玉青', color: '#0F766E', cardBgLight: '#CCFBF1', cardBgDark: '#113430' },
-  { name: '暖阳黄', color: '#A16207', cardBgLight: '#FEF08A', cardBgDark: '#393010' },
+  { name: '琥珀金', color: '#B45309', cardBgLight: '#FDE68A', cardBgDark: '#3A2A10' },
   { name: '赤陶红', color: '#B91C1C', cardBgLight: '#FECACA', cardBgDark: '#3D1818' },
   { name: '洋红紫', color: '#A21CAF', cardBgLight: '#F5D0FE', cardBgDark: '#38183E' },
   { name: '焦糖棕', color: '#92400E', cardBgLight: '#F5DEC9', cardBgDark: '#362417' },
@@ -176,9 +193,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_study',
     name: '学习',
-    color: '#B45309',
-    cardBgLight: '#FDE68A',
-    cardBgDark: '#3A2A10',
+    color: '#A16207',
+    cardBgLight: '#FEF08A',
+    cardBgDark: '#393010',
     sortOrder: 2,
     updatedAt: SEED_EPOCH,
     deletedAt: null,
@@ -206,9 +223,9 @@ export const DEFAULT_AREAS: Area[] = [
   {
     id: 'area_family',
     name: '家庭',
-    color: '#C2410C',
-    cardBgLight: '#FED7AA',
-    cardBgDark: '#3D2012',
+    color: '#0E7490',
+    cardBgLight: '#CFFAFE',
+    cardBgDark: '#11333D',
     sortOrder: 5,
     updatedAt: SEED_EPOCH,
     deletedAt: null,

@@ -147,6 +147,7 @@ interface DayBookContextValue {
   getAreaCardSurface: (area: Area | null) => { bg: string; border: string; accent: string };
   createItem: (input: CreateItemInput) => Promise<Item>;
   updateItem: (id: string, patch: Partial<Item>) => Promise<void>;
+  reorderItems: (orderedItemIds: string[]) => Promise<void>;
   archiveItem: (id: string) => Promise<void>;
   unarchiveItem: (id: string) => Promise<void>;
   archiveAllDoneItems: () => Promise<void>;
@@ -983,6 +984,36 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await persistRecord('items', merged);
     },
     [persistRecord, today],
+  );
+
+  const reorderItems = useCallback(
+    async (orderedItemIds: string[]) => {
+      if (orderedItemIds.length === 0) return;
+      const now = nowIso();
+      const orderMap = new Map<string, number>();
+      orderedItemIds.forEach((id, idx) => {
+        orderMap.set(id, (idx + 1) * 100);
+      });
+      const updatedRecords: Item[] = [];
+      const nextItems = snapshotRef.current.items.map((it) => {
+        const nextOrder = orderMap.get(it.id);
+        if (nextOrder === undefined) return it;
+        if (it.sortOrder === nextOrder) return it;
+        const updated: Item = { ...it, sortOrder: nextOrder, updatedAt: now };
+        updatedRecords.push(updated);
+        return updated;
+      });
+      if (updatedRecords.length === 0) return;
+      snapshotRef.current = {
+        ...snapshotRef.current,
+        items: nextItems,
+      };
+      setItems(nextItems);
+      for (const rec of updatedRecords) {
+        await persistRecord('items', rec);
+      }
+    },
+    [persistRecord],
   );
 
   const unarchiveItem = useCallback(
@@ -2188,6 +2219,7 @@ export const DayBookProvider: React.FC<{ children: React.ReactNode }> = ({ child
     getAreaCardSurface,
     createItem,
     updateItem,
+    reorderItems,
     archiveItem,
     unarchiveItem,
     archiveAllDoneItems,

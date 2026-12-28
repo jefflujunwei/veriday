@@ -120,6 +120,8 @@ export interface Item {
   recurrence: RecurrenceRule | null;
   nextOccurrenceDate: string | null;
   completedAt: string | null;
+  /** Manual vertical ordering within a day/list (smaller ranks higher; null falls back to createdAt) */
+  sortOrder?: number | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
