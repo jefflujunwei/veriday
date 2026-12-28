@@ -1,8 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowDown,
-  ArrowUp,
   ChevronLeft,
   ChevronRight,
   Flag,
@@ -19,8 +17,8 @@ import {
   addDays,
   expandOccurrencesInRange,
   formatChineseDate,
+  formatDateParts,
   getCalendarDayMeta,
-  getMonthGridDays,
   getWeekday,
   isItemDone,
   parseDateStr,
@@ -32,6 +30,15 @@ import { useDayBook } from '../store/DayBookContext';
 
 const HEADERS_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const HEADERS_SUN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const ROLLING_WEEKS_BEFORE = 6;
+const ROLLING_INITIAL_WEEKS = 16;
+const ROLLING_EXTEND_STEP = 8;
+
+function getStartOfWeek(dateStr: string, weekStartsOn: 1 | 7): string {
+  const wd = getWeekday(dateStr); // 1=Mon..7=Sun
+  const offset = weekStartsOn === 1 ? wd - 1 : wd % 7;
+  return addDays(dateStr, -offset);
+}
 
 interface DayEntry {
   item: Item;
@@ -89,6 +96,10 @@ export const CalendarView: React.FC = () => {
   const [viewYear, setViewYear] = useState(initParsed.year);
   const [viewMonth, setViewMonth] = useState(initParsed.month);
   const [weekAnchor, setWeekAnchor] = useState(today);
+  const [rollingStartWeek, setRollingStartWeek] = useState(() =>
+    addDays(getStartOfWeek(today, settings.weekStartsOn), -ROLLING_WEEKS_BEFORE * 7),
+  );
+  const [rollingWeekCount, setRollingWeekCount] = useState(ROLLING_INITIAL_WEEKS);
   const [filterAreaId, setFilterAreaId] = useState<string | null>(null);
   const [showInboxDock, setShowInboxDock] = useState(false);
   const [showProjectMilestones, setShowProjectMilestones] = useState(true);
@@ -101,16 +112,15 @@ export const CalendarView: React.FC = () => {
     position: 'before' | 'after';
   } | null>(null);
   const [activeDrag, setActiveDrag] = useState<CalendarPointerDrag | null>(null);
-  const [wheelEdgeHint, setWheelEdgeHint] = useState<{
-    dir: 1 | -1;
-    progress: number;
-    targetLabel: string;
-  } | null>(null);
   const [periodFlashBanner, setPeriodFlashBanner] = useState<string | null>(null);
 
   const calendarScrollRef = useRef<HTMLDivElement | null>(null);
   const initialTodayCenteredRef = useRef(false);
-  const pendingScrollToTodayRef = useRef(false);
+  const pendingScrollTargetRef = useRef<{ date: string; behavior: ScrollBehavior } | null>(null);
+  const prependAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
+  const extendingRef = useRef(false);
+  const rollingRangeRef = useRef({ startWeek: rollingStartWeek, weekCount: rollingWeekCount });
+  rollingRangeRef.current = { startWeek: rollingStartWeek, weekCount: rollingWeekCount };
   const pendingDragRef = useRef<
     (CalendarPointerDrag & { startX: number; startY: number }) | null
   >(null);
@@ -123,25 +133,28 @@ export const CalendarView: React.FC = () => {
   const suppressNextClickRef = useRef(false);
   const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const wheelEdgeAccumRef = useRef(0);
-  const wheelHintClearTimerRef = useRef<number | null>(null);
   const periodFlashTimerRef = useRef<number | null>(null);
   const lastPeriodFlipAtRef = useRef(0);
   const edgeScrollRafRef = useRef<number | null>(null);
   const hoverShiftTimerRef = useRef<number | null>(null);
   const hoverShiftDirRef = useRef<number>(0);
 
+  // Re-align rolling week start when user toggles weekStartsOn (Mon vs Sun)
+  useEffect(() => {
+    setRollingStartWeek((prev) => getStartOfWeek(prev, settings.weekStartsOn));
+  }, [settings.weekStartsOn]);
+
   const visibleDays = useMemo(() => {
     if (calMode === 'month') {
-      return getMonthGridDays(viewYear, viewMonth, settings.weekStartsOn);
+      const total = rollingWeekCount * 7;
+      return Array.from({ length: total }, (_, i) => addDays(rollingStartWeek, i));
     }
     if (calMode === 'next7') {
       return Array.from({ length: 7 }, (_, i) => addDays(today, i));
     }
-    const wd = getWeekday(weekAnchor);
-    const offset = settings.weekStartsOn === 1 ? wd - 1 : wd % 7;
-    const start = addDays(weekAnchor, -offset);
+    const start = getStartOfWeek(weekAnchor, settings.weekStartsOn);
     return Array.from({ length: 7 }, (_, i) => addDays(start, i));
-  }, [calMode, viewYear, viewMonth, weekAnchor, today, settings.weekStartsOn]);
+  }, [calMode, rollingStartWeek, rollingWeekCount, weekAnchor, today, settings.weekStartsOn]);
 
   const statusMap = useMemo(() => new Map(activeStatuses.map((s) => [s.id, s])), [activeStatuses]);
   const projectMap = useMemo(() => new Map(activeProjects.map((p) => [p.id, p])), [activeProjects]);
@@ -259,6 +272,46 @@ export const CalendarView: React.FC = () => {
     }, 1200);
   }, []);
 
+  const scrollDateToCenter = useCallback((dateStr: string, behavior: ScrollBehavior = 'auto'): boolean => {
+    const container = calendarScrollRef.current;
+    if (!container) return false;
+    const cell = container.querySelector<HTMLElement>(`[data-calendar-day="${dateStr}"]`);
+    if (!cell) return false;
+    const containerRect = container.getBoundingClientRect();
+    const cellRect = cell.getBoundingClientRect();
+    const cellCenterInScroll =
+      container.scrollTop + (cellRect.top - containerRect.top) + cellRect.height / 2;
+    const targetScrollTop = Math.max(0, Math.round(cellCenterInScroll - container.clientHeight / 2));
+    if (behavior === 'smooth') {
+      container.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+    } else {
+      container.scrollTop = targetScrollTop;
+    }
+    return true;
+  }, []);
+
+  const ensureDateCenteredInRolling = useCallback(
+    (targetDate: string, behavior: ScrollBehavior) => {
+      const { startWeek, weekCount } = rollingRangeRef.current;
+      const safeStart = addDays(startWeek, 14);
+      const safeEnd = addDays(startWeek, Math.max(0, weekCount - 2) * 7);
+      if (targetDate >= safeStart && targetDate <= safeEnd) {
+        if (scrollDateToCenter(targetDate, behavior)) {
+          return;
+        }
+      }
+      // Target is outside current rolling window: recenter rolling range around targetDate
+      const nextStart = addDays(
+        getStartOfWeek(targetDate, settings.weekStartsOn),
+        -ROLLING_WEEKS_BEFORE * 7,
+      );
+      pendingScrollTargetRef.current = { date: targetDate, behavior: 'auto' };
+      setRollingStartWeek(nextStart);
+      setRollingWeekCount(ROLLING_INITIAL_WEEKS);
+    },
+    [scrollDateToCenter, settings.weekStartsOn],
+  );
+
   const shiftPeriod = useCallback(
     (delta: number, opts?: { flash?: boolean }) => {
       const cur = periodRef.current;
@@ -289,44 +342,44 @@ export const CalendarView: React.FC = () => {
       periodRef.current = { ...cur, viewYear: nextYear, viewMonth: nextMonth };
       setViewYear(nextYear);
       setViewMonth(nextMonth);
+      const todayP = parseDateStr(today);
+      const targetDate =
+        nextYear === todayP.year && nextMonth === todayP.month
+          ? today
+          : formatDateParts(nextYear, nextMonth, 15);
+      ensureDateCenteredInRolling(targetDate, 'smooth');
       if (opts?.flash) flashPeriodLabel(`${nextYear}年${nextMonth}月`);
     },
-    [flashPeriodLabel, today],
+    [ensureDateCenteredInRolling, flashPeriodLabel, today],
   );
 
-  const scrollTodayToCenter = useCallback((behavior: ScrollBehavior = 'auto'): boolean => {
-    const container = calendarScrollRef.current;
-    if (!container) return false;
-    const todayCell = container.querySelector<HTMLElement>(`[data-calendar-day="${today}"]`);
-    if (!todayCell) return false;
-    const containerRect = container.getBoundingClientRect();
-    const cellRect = todayCell.getBoundingClientRect();
-    const cellCenterInScroll =
-      container.scrollTop + (cellRect.top - containerRect.top) + cellRect.height / 2;
-    const targetScrollTop = Math.max(0, Math.round(cellCenterInScroll - container.clientHeight / 2));
-    if (behavior === 'smooth') {
-      container.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
-    } else {
-      container.scrollTop = targetScrollTop;
+  // Preserve exact pixel scroll offset synchronously when prepending earlier weeks at the top
+  useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    const el = calendarScrollRef.current;
+    if (anchor && el) {
+      const deltaH = el.scrollHeight - anchor.prevScrollHeight;
+      if (deltaH > 0) {
+        el.scrollTop = anchor.prevScrollTop + deltaH;
+      }
+      prependAnchorRef.current = null;
     }
-    return true;
-  }, [today]);
+    extendingRef.current = false;
+  }, [rollingStartWeek, rollingWeekCount]);
 
-  // Auto-center "today" when opening the month view (and once items finish settling after initial load/sync)
+  // Auto-center "today" on first mount or jump to any pending rolling target date
   useEffect(() => {
     if (calMode !== 'month') return;
-    const p = parseDateStr(today);
-    const showingCurrentMonth = viewYear === p.year && viewMonth === p.month;
-    if (!showingCurrentMonth) return;
-
-    if (!initialTodayCenteredRef.current || pendingScrollToTodayRef.current) {
-      const behavior: ScrollBehavior = pendingScrollToTodayRef.current ? 'smooth' : 'auto';
+    const pending = pendingScrollTargetRef.current;
+    if (!initialTodayCenteredRef.current || pending) {
+      const targetDate = pending?.date ?? today;
+      const behavior: ScrollBehavior = pending?.behavior ?? 'auto';
       let raf2 = 0;
       const raf1 = window.requestAnimationFrame(() => {
         raf2 = window.requestAnimationFrame(() => {
-          if (scrollTodayToCenter(behavior)) {
+          if (scrollDateToCenter(targetDate, behavior)) {
             initialTodayCenteredRef.current = true;
-            pendingScrollToTodayRef.current = false;
+            pendingScrollTargetRef.current = null;
           }
         });
       });
@@ -335,7 +388,7 @@ export const CalendarView: React.FC = () => {
         if (raf2) window.cancelAnimationFrame(raf2);
       };
     }
-  }, [calMode, viewYear, viewMonth, today, scrollTodayToCenter]);
+  }, [calMode, rollingStartWeek, rollingWeekCount, today, scrollDateToCenter]);
 
   // Re-center today right after initial sync populates calendar cards (only if user hasn't scrolled/interacted yet)
   const userScrolledRef = useRef(false);
@@ -358,31 +411,115 @@ export const CalendarView: React.FC = () => {
 
   useEffect(() => {
     if (calMode !== 'month' || userScrolledRef.current) return;
-    const p = parseDateStr(today);
-    if (viewYear !== p.year || viewMonth !== p.month) return;
     const prevCount = initialCardCountRef.current;
     initialCardCountRef.current = activeItems.length;
     if (prevCount !== null && prevCount !== activeItems.length) {
       const raf = window.requestAnimationFrame(() => {
         if (!userScrolledRef.current) {
-          scrollTodayToCenter('auto');
+          scrollDateToCenter(today, 'auto');
         }
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [activeItems.length, calMode, viewYear, viewMonth, today, scrollTodayToCenter]);
+  }, [activeItems.length, calMode, today, scrollDateToCenter]);
+
+  // Continuous rolling calendar: live viewport-center month indicator + seamless top/bottom week extension
+  useEffect(() => {
+    if (calMode !== 'month') return;
+    const scrollEl = calendarScrollRef.current;
+    if (!scrollEl) return;
+
+    let rafId = 0;
+    const syncViewportMonthAndBounds = () => {
+      rafId = 0;
+      const el = calendarScrollRef.current;
+      if (!el) return;
+
+      // 1) Detect which month dominates the upper-middle focal line of the viewport
+      const containerRect = el.getBoundingClientRect();
+      const focalY = containerRect.top + containerRect.height * 0.42;
+      const midCells = el.querySelectorAll<HTMLElement>('[data-calendar-week-mid]');
+      let bestMid: HTMLElement | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const cell of midCells) {
+        const r = cell.getBoundingClientRect();
+        if (r.top <= focalY && r.bottom >= focalY) {
+          bestMid = cell;
+          break;
+        }
+        const center = (r.top + r.bottom) / 2;
+        const dist = Math.abs(center - focalY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestMid = cell;
+        }
+      }
+      if (bestMid?.dataset.calendarWeekMid) {
+        const [yStr, mStr] = bestMid.dataset.calendarWeekMid.split('-');
+        const ny = Number(yStr);
+        const nm = Number(mStr);
+        if (
+          Number.isFinite(ny) &&
+          Number.isFinite(nm) &&
+          (ny !== periodRef.current.viewYear || nm !== periodRef.current.viewMonth)
+        ) {
+          periodRef.current = { ...periodRef.current, viewYear: ny, viewMonth: nm };
+          setViewYear(ny);
+          setViewMonth(nm);
+        }
+      }
+
+      // 2) Seamlessly extend weeks ahead or behind when scrolling near edges
+      if (!initialTodayCenteredRef.current || extendingRef.current || pendingScrollTargetRef.current) {
+        return;
+      }
+      const distBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distBottom < 420) {
+        extendingRef.current = true;
+        setRollingWeekCount((c) => c + ROLLING_EXTEND_STEP);
+      } else if (el.scrollTop < 380) {
+        extendingRef.current = true;
+        prependAnchorRef.current = {
+          prevScrollHeight: el.scrollHeight,
+          prevScrollTop: el.scrollTop,
+        };
+        setRollingStartWeek((prev) => addDays(prev, -ROLLING_EXTEND_STEP * 7));
+        setRollingWeekCount((c) => c + ROLLING_EXTEND_STEP);
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(syncViewportMonthAndBounds);
+    };
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('scroll', onScroll);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
+  }, [calMode]);
 
   const jumpToday = () => {
     const p = parseDateStr(today);
-    const alreadyThere = calMode === 'month' && viewYear === p.year && viewMonth === p.month;
     userScrolledRef.current = false;
-    pendingScrollToTodayRef.current = true;
     setViewYear(p.year);
     setViewMonth(p.month);
     setWeekAnchor(today);
-    if (alreadyThere) {
-      pendingScrollToTodayRef.current = false;
-      scrollTodayToCenter('smooth');
+    if (calMode === 'month') {
+      const { startWeek, weekCount } = rollingRangeRef.current;
+      const safeStart = addDays(startWeek, 14);
+      const safeEnd = addDays(startWeek, Math.max(0, weekCount - 2) * 7);
+      // If user had expanded huge range (>40 weeks) or scrolled outside current range, reset cleanly around today
+      if (weekCount > 40 || today < safeStart || today > safeEnd) {
+        pendingScrollTargetRef.current = { date: today, behavior: 'auto' };
+        setRollingStartWeek(
+          addDays(getStartOfWeek(today, settings.weekStartsOn), -ROLLING_WEEKS_BEFORE * 7),
+        );
+        setRollingWeekCount(ROLLING_INITIAL_WEEKS);
+      } else {
+        scrollDateToCenter(today, 'smooth');
+      }
     }
   };
 
@@ -609,13 +746,13 @@ export const CalendarView: React.FC = () => {
         if (scrollEl) {
           const rect = scrollEl.getBoundingClientRect();
           const { x, y } = lastPointerRef.current;
-          const edgeZone = 52;
+          const edgeZone = 68;
           let dy = 0;
           if (x >= rect.left && x <= rect.right) {
             if (y >= rect.top && y < rect.top + edgeZone) {
-              dy = -Math.ceil(((rect.top + edgeZone - y) / edgeZone) * 14);
+              dy = -Math.ceil(((rect.top + edgeZone - y) / edgeZone) * 18);
             } else if (y <= rect.bottom && y > rect.bottom - edgeZone) {
-              dy = Math.ceil(((y - (rect.bottom - edgeZone)) / edgeZone) * 14);
+              dy = Math.ceil(((y - (rect.bottom - edgeZone)) / edgeZone) * 18);
             }
           }
           if (dy !== 0) {
@@ -695,126 +832,43 @@ export const CalendarView: React.FC = () => {
       }
     };
 
-    const getAdjacentLabelRef = (dir: 1 | -1) => {
-      const cur = periodRef.current;
-      if (cur.calMode === 'month') {
-        const total = cur.viewYear * 12 + (cur.viewMonth - 1) + dir;
-        const ny = Math.floor(total / 12);
-        const nm = (((total % 12) + 12) % 12) + 1;
-        return `${ny}年${nm}月`;
-      }
-      const base = cur.calMode === 'next7' ? today : cur.weekAnchor;
-      const next = addDays(base, dir * 7);
-      const p = parseDateStr(next);
-      return `${p.year}年${p.month}月`;
-    };
-
-    const scheduleWheelHintClear = () => {
-      if (wheelHintClearTimerRef.current !== null) {
-        window.clearTimeout(wheelHintClearTimerRef.current);
-      }
-      wheelHintClearTimerRef.current = window.setTimeout(() => {
-        wheelHintClearTimerRef.current = null;
-        wheelEdgeAccumRef.current = 0;
-        setWheelEdgeHint(null);
-      }, 620);
-    };
-
     const onWheel = (e: WheelEvent) => {
+      if (!activeDragRef.current) return;
       const rawDy =
         e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY;
       if (rawDy === 0) return;
 
+      e.preventDefault();
       const scrollEl = calendarScrollRef.current;
-      const isDragging = Boolean(activeDragRef.current);
 
-      // 1) Free wheel scrolling inside the Month calendar grid:
-      //    Normal scroll inside the month stays native; overscrolling past top/bottom edge
-      //    beyond a deliberate threshold automatically flips to the previous / next month.
-      if (!isDragging) {
-        if (!scrollEl || calModeRef.current !== 'month') return;
-        const target = e.target as Node | null;
-        if (!target || !scrollEl.contains(target)) return;
-
-        const atTop = scrollEl.scrollTop <= 2;
-        const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
-        const overscrollingDown = rawDy > 0 && atBottom;
-        const overscrollingUp = rawDy < 0 && atTop;
-
-        if (!overscrollingDown && !overscrollingUp) {
-          if (wheelEdgeAccumRef.current !== 0) {
-            wheelEdgeAccumRef.current = 0;
-            setWheelEdgeHint(null);
+      // In Continuous Rolling Month mode, wheeling while dragging glides seamlessly across weeks & months!
+      if (calModeRef.current === 'month' && scrollEl) {
+        scrollEl.scrollTop += rawDy;
+        window.requestAnimationFrame(() => {
+          if (activeDragRef.current) {
+            hitTestCalendarTarget(lastPointerRef.current.x, lastPointerRef.current.y);
           }
-          return;
-        }
-
-        // Prevent scroll chaining to outer containers while accumulating edge overscroll
-        e.preventDefault();
-        const now = Date.now();
-        const cooldownMs = 580;
-        if (now - lastPeriodFlipAtRef.current < cooldownMs) {
-          return;
-        }
-
-        const dir: 1 | -1 = overscrollingDown ? 1 : -1;
-        const sameDir =
-          (dir > 0 && wheelEdgeAccumRef.current >= 0) ||
-          (dir < 0 && wheelEdgeAccumRef.current <= 0);
-        // Clamp each single wheel tick so one giant trackpad burst doesn't skip without feedback
-        const clampedStep = Math.sign(rawDy) * Math.min(Math.abs(rawDy), 140);
-        wheelEdgeAccumRef.current = sameDir ? wheelEdgeAccumRef.current + clampedStep : clampedStep;
-
-        const threshold = 240;
-        const progress = Math.min(1, Math.abs(wheelEdgeAccumRef.current) / threshold);
-        const targetLabel = getAdjacentLabelRef(dir);
-
-        if (Math.abs(wheelEdgeAccumRef.current) >= threshold) {
-          wheelEdgeAccumRef.current = 0;
-          lastPeriodFlipAtRef.current = now;
-          if (wheelHintClearTimerRef.current !== null) {
-            window.clearTimeout(wheelHintClearTimerRef.current);
-            wheelHintClearTimerRef.current = null;
-          }
-          setWheelEdgeHint(null);
-          shiftPeriodRef.current(dir, { flash: true });
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => {
-              if (calendarScrollRef.current) {
-                calendarScrollRef.current.scrollTop =
-                  dir > 0 ? 0 : calendarScrollRef.current.scrollHeight;
-              }
-            });
-          });
-        } else {
-          setWheelEdgeHint({ dir, progress, targetLabel });
-          scheduleWheelHintClear();
-        }
+        });
         return;
       }
 
-      // 2) Drag + Wheel simultaneous scrolling & period flipping
-      e.preventDefault();
-      const dy = rawDy;
+      // In Week / Next 7 Days mode: wheel flips directly to next/prev week while dragging
       const canScrollDown =
         scrollEl !== null && scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 2;
       const canScrollUp = scrollEl !== null && scrollEl.scrollTop > 2;
 
-      if (dy > 0 && canScrollDown && scrollEl) {
-        scrollEl.scrollTop += dy;
+      if (rawDy > 0 && canScrollDown && scrollEl) {
+        scrollEl.scrollTop += rawDy;
         wheelEdgeAccumRef.current = 0;
-        setWheelEdgeHint(null);
-      } else if (dy < 0 && canScrollUp && scrollEl) {
-        scrollEl.scrollTop += dy;
+      } else if (rawDy < 0 && canScrollUp && scrollEl) {
+        scrollEl.scrollTop += rawDy;
         wheelEdgeAccumRef.current = 0;
-        setWheelEdgeHint(null);
       } else {
-        // At top/bottom edge (or in week view with no scrollbars): wheel flips to next/prev week or month!
         const sameDir =
-          (dy > 0 && wheelEdgeAccumRef.current >= 0) ||
-          (dy < 0 && wheelEdgeAccumRef.current <= 0);
-        wheelEdgeAccumRef.current = sameDir ? wheelEdgeAccumRef.current + dy : dy;
-        const threshold = calModeRef.current === 'month' ? 110 : 60;
+          (rawDy > 0 && wheelEdgeAccumRef.current >= 0) ||
+          (rawDy < 0 && wheelEdgeAccumRef.current <= 0);
+        wheelEdgeAccumRef.current = sameDir ? wheelEdgeAccumRef.current + rawDy : rawDy;
+        const threshold = 60;
         const cooldownMs = 380;
         const now = Date.now();
         if (
@@ -824,7 +878,6 @@ export const CalendarView: React.FC = () => {
           const dir: 1 | -1 = wheelEdgeAccumRef.current > 0 ? 1 : -1;
           wheelEdgeAccumRef.current = 0;
           lastPeriodFlipAtRef.current = now;
-          setWheelEdgeHint(null);
           shiftPeriodRef.current(dir, { flash: true });
           if (scrollEl) {
             window.requestAnimationFrame(() => {
@@ -890,17 +943,13 @@ export const CalendarView: React.FC = () => {
       window.removeEventListener('blur', onCancel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
-      if (wheelHintClearTimerRef.current !== null) {
-        window.clearTimeout(wheelHintClearTimerRef.current);
-        wheelHintClearTimerRef.current = null;
-      }
       if (periodFlashTimerRef.current !== null) {
         window.clearTimeout(periodFlashTimerRef.current);
         periodFlashTimerRef.current = null;
       }
       clearPointerDragState(false);
     };
-  }, [clearPointerDragState, hitTestCalendarTarget, today]);
+  }, [clearPointerDragState, hitTestCalendarTarget]);
 
   const beginCardPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -1010,10 +1059,8 @@ export const CalendarView: React.FC = () => {
                 onClick={() => {
                   const nextMode = tab.id as 'month' | 'week' | 'next7';
                   if (nextMode === 'month') {
-                    const p = parseDateStr(today);
-                    if (viewYear === p.year && viewMonth === p.month) {
-                      pendingScrollToTodayRef.current = true;
-                    }
+                    const anchor = calMode === 'week' ? weekAnchor : today;
+                    pendingScrollTargetRef.current = { date: anchor, behavior: 'auto' };
                   }
                   setCalMode(nextMode);
                 }}
@@ -1265,24 +1312,8 @@ export const CalendarView: React.FC = () => {
           </aside>
         )}
 
-        {/* Full-Width Calendar Grid */}
+        {/* Full-Width Calendar Grid (Continuous Rolling Weeks in Month Mode) */}
         <div className="journal-card relative flex-1 min-h-0 overflow-hidden rounded-2xl flex flex-col">
-          {isViewingOtherMonth && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#D97706]/30 bg-[#FEF3C7]/75 px-3 py-1 text-xs font-medium text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#451A03]/55 dark:text-[#FDE68A]">
-              <span className="truncate">
-                正在查看 <strong>{viewYear}年{viewMonth}月</strong>（{monthOffsetBadge} · 非当前月）
-              </span>
-              <button
-                type="button"
-                onClick={jumpToday}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#D97706] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#B45309] transition cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                回到 {todayParsed.month}月（今天）
-              </button>
-            </div>
-          )}
-
           <div
             className={`${
               calMode === 'month' ? 'grid' : 'hidden md:grid'
@@ -1313,17 +1344,27 @@ export const CalendarView: React.FC = () => {
             >
               {visibleDays.map((d, idx) => {
                 const meta = getCalendarDayMeta(d);
-                const inCurrentMonth = calMode !== 'month' || meta.month === viewMonth;
+                const isEvenMonth = meta.month % 2 === 0;
                 const isToday = d === today;
                 const isDragTarget = dragOverDate === d;
                 const entries = entriesByDate.get(d) ?? [];
                 const milestones = projectMilestonesByDate.get(d) ?? [];
-                const isLastCol = idx % 7 === 6;
+                const colIdx = idx % 7;
+                const isLastCol = colIdx === 6;
+                const isWeekMid = calMode === 'month' && colIdx === 3;
+                const prevWeekDay = idx >= 7 ? visibleDays[idx - 7] : null;
+                const isMonthTopBoundary =
+                  calMode === 'month' &&
+                  prevWeekDay !== null &&
+                  parseDateStr(prevWeekDay).month !== meta.month;
+                const isMonthLeftBoundary =
+                  calMode === 'month' && colIdx !== 0 && meta.day === 1;
 
                 return (
                   <div
                     key={d}
                     data-calendar-day={d}
+                    data-calendar-week-mid={isWeekMid ? `${meta.year}-${meta.month}` : undefined}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       void openNewItemDrawer({
@@ -1334,16 +1375,24 @@ export const CalendarView: React.FC = () => {
                     }}
                     className={`group/cell min-w-0 flex flex-col border-b border-[var(--border-warm)]/75 p-2 transition-colors ${
                       isLastCol ? '' : calMode === 'month' ? 'border-r' : 'md:border-r'
+                    } ${isMonthTopBoundary ? 'border-t-2 border-t-[var(--accent)]/55' : ''} ${
+                      isMonthLeftBoundary ? 'border-l-2 border-l-[var(--accent)]/55' : ''
                     } ${
                       isDragTarget
                         ? 'bg-[var(--accent-soft)]/70 ring-2 ring-inset ring-[var(--accent)]/60'
                         : isToday
-                          ? 'bg-[var(--accent-soft)]/25 ring-1 ring-inset ring-[#DC5B4B]/45'
-                          : inCurrentMonth
-                            ? meta.isRestDay
+                          ? 'bg-[var(--accent-soft)]/25 ring-1 ring-inset ring-[#DC5B4B]/55'
+                          : calMode === 'month'
+                            ? isEvenMonth
+                              ? meta.isRestDay
+                                ? 'bg-[var(--bg-subtle)]/50'
+                                : 'bg-[var(--bg-subtle)]/28'
+                              : meta.isRestDay
+                                ? 'bg-[var(--bg-paper)]/75'
+                                : 'bg-[var(--bg-card)]'
+                            : meta.isRestDay
                               ? 'bg-[var(--bg-paper)]/85'
                               : 'bg-[var(--bg-card)]'
-                            : 'bg-[var(--bg-subtle)]/35'
                     }`}
                   >
                   {/* Day Header */}
@@ -1395,21 +1444,23 @@ export const CalendarView: React.FC = () => {
                     </div>
 
                     <span
-                      className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums ${
+                      className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums ${
                         isToday
                           ? 'bg-[#DC5B4B] text-white shadow-xs'
-                          : !inCurrentMonth
-                            ? 'text-[var(--ink-muted)]'
+                          : calMode === 'month' && meta.day === 1
+                            ? 'bg-[var(--accent)] text-white shadow-2xs'
                             : meta.isRestDay
                               ? 'text-[var(--ink-muted)]'
-                              : meta.day === 1
-                                ? 'text-[var(--ink-primary)]'
-                                : 'text-[var(--ink-secondary)]'
+                              : 'text-[var(--ink-primary)]'
                       }`}
                     >
-                      {calMode === 'month' && (meta.day === 1 || (!inCurrentMonth && idx === 0))
-                        ? `${meta.month}月${meta.day}日`
-                        : meta.day}
+                      {calMode === 'month' && meta.day === 1
+                        ? meta.month === 1
+                          ? `${meta.year}年1月1日`
+                          : `${meta.month}月1日`
+                        : calMode === 'month' && idx === 0
+                          ? `${meta.month}月${meta.day}日`
+                          : meta.day}
                     </span>
                   </div>
 
@@ -1588,38 +1639,33 @@ export const CalendarView: React.FC = () => {
             </div>
           </div>
 
-          {/* Edge-scroll threshold progress indicator (free wheel cross-month scrolling) */}
-          {wheelEdgeHint && (
+          {/* Zero-layout-shift floating non-current-month indicator pill inside rolling calendar */}
+          {isViewingOtherMonth && !activeDrag && (
             <div
-              aria-live="polite"
-              className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-[var(--accent)]/40 bg-[var(--bg-card)]/95 px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] shadow-lg backdrop-blur-xs ${
-                wheelEdgeHint.dir > 0 ? 'bottom-3' : 'top-12'
-              }`}
+              data-calendar-floating-month="true"
+              className="pointer-events-auto absolute right-4 top-10 z-20 flex items-center gap-2 rounded-full border border-[#D97706]/45 bg-[#FEF3C7]/95 px-3 py-1 text-xs font-semibold text-[#92400E] shadow-md backdrop-blur-xs dark:border-[#F59E0B]/40 dark:bg-[#451A03]/90 dark:text-[#FDE68A]"
             >
-              {wheelEdgeHint.dir > 0 ? (
-                <ArrowDown className="h-3.5 w-3.5 text-[var(--accent)]" />
-              ) : (
-                <ArrowUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-              )}
               <span>
-                继续{wheelEdgeHint.dir > 0 ? '向下' : '向上'}滚动切换至 {wheelEdgeHint.targetLabel}
+                {viewYear}年{viewMonth}月 · {monthOffsetBadge}
               </span>
-              <span className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                <span
-                  className="block h-full rounded-full bg-[var(--accent)] transition-[width] duration-75"
-                  style={{ width: `${Math.round(wheelEdgeHint.progress * 100)}%` }}
-                />
-              </span>
+              <button
+                type="button"
+                onClick={jumpToday}
+                className="inline-flex items-center gap-0.5 rounded-full bg-[#D97706] px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-[#B45309] transition cursor-pointer"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                回本月
+              </button>
             </div>
           )}
 
-          {/* Transient month-switch banner */}
+          {/* Transient month-switch banner (for < / > button clicks or week flips) */}
           {periodFlashBanner && (
             <div
               data-calendar-period-flash="true"
-              className="pointer-events-none absolute left-1/2 top-12 z-30 -translate-x-1/2 rounded-full bg-[var(--ink-primary)]/90 px-4 py-1.5 text-xs font-semibold text-[var(--bg-card)] shadow-lg backdrop-blur-xs"
+              className="pointer-events-none absolute left-1/2 top-11 z-30 -translate-x-1/2 rounded-full bg-[var(--ink-primary)]/90 px-4 py-1.5 text-xs font-semibold text-[var(--bg-card)] shadow-lg backdrop-blur-xs"
             >
-              已切换至 {periodFlashBanner}
+              已定位至 {periodFlashBanner}
             </div>
           )}
         </div>
@@ -1657,7 +1703,7 @@ export const CalendarView: React.FC = () => {
                     : `松手排期至 ${formatChineseDate(dragOverDate)}`
                   : dragOverInbox
                     ? '松手移回无日期收件箱'
-                    : '滚轮可滚动 / 跨月'}
+                    : '拖近上下沿或滚轮可无缝跨月'}
               </span>
               <span className="shrink-0 text-[9.5px] text-[var(--ink-muted)]">Esc</span>
             </div>

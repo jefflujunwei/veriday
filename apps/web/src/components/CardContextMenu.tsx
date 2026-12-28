@@ -10,8 +10,13 @@ import {
 } from 'lucide-react';
 import {
   STATUS_IDS,
+  addDays,
+  formatChineseDate,
+  formatDateParts,
   getCurrentCycleCompletionLog,
+  getWeekday,
   isItemDone,
+  parseDateStr,
   type Priority,
 } from '@daybook/core';
 import { useDayBook } from '../store/DayBookContext';
@@ -37,8 +42,10 @@ export const CardContextMenu: React.FC = () => {
     getAreaCardSurface,
     toggleItemComplete,
     changeItemStatus,
+    moveRecurringOccurrence,
     skipRecurringOccurrence,
     postponeItemToTomorrow,
+    showToast,
     archiveItem,
     unarchiveItem,
     deleteItem,
@@ -75,12 +82,42 @@ export const CardContextMenu: React.FC = () => {
   const displayedStatusId = item.recurrence && done ? STATUS_IDS.DONE : item.statusId;
 
   // Clamp coordinates so menu stays fully within viewport
-  const menuW = 280;
-  const menuH = 380;
+  const menuW = 286;
+  const menuH = 420;
   const left = Math.max(10, Math.min(x, window.innerWidth - menuW - 10));
   const top = Math.max(10, Math.min(y, window.innerHeight - menuH - 10));
 
   const close = () => setContextMenu(null);
+
+  const baseDate = (() => {
+    const d = item.recurrence ? effectiveOcc : (item.dueDate ?? item.startDate ?? today);
+    return d >= today ? d : today;
+  })();
+  const baseParsed = parseDateStr(baseDate);
+  const nextMonthY = baseParsed.month === 12 ? baseParsed.year + 1 : baseParsed.year;
+  const nextMonthM = baseParsed.month === 12 ? 1 : baseParsed.month + 1;
+  const daysToNextMon = 8 - getWeekday(baseDate); // 1=Mon -> +7, 7=Sun -> +1
+  const quickDates = [
+    { label: '延后1天', target: addDays(baseDate, 1) },
+    { label: '下周一', target: addDays(baseDate, daysToNextMon) },
+    { label: '+1周', target: addDays(baseDate, 7) },
+    { label: '下月1日', target: formatDateParts(nextMonthY, nextMonthM, 1) },
+  ];
+
+  const rescheduleTo = (targetDate: string, label: string) => {
+    close();
+    if (item.recurrence) {
+      void moveRecurringOccurrence(item.id, effectiveOcc, targetDate);
+      return;
+    }
+    const prevStart = item.startDate;
+    const prevDue = item.dueDate;
+    void updateItem(item.id, { startDate: targetDate, dueDate: targetDate });
+    showToast(`已将「${item.title || '事项'}」${label}至 ${formatChineseDate(targetDate)}`, {
+      undoLabel: '撤销',
+      onUndo: () => updateItem(item.id, { startDate: prevStart, dueDate: prevDue }),
+    });
+  };
 
   return (
     <div
@@ -124,6 +161,24 @@ export const CardContextMenu: React.FC = () => {
           <CalendarArrowUp className="h-3.5 w-3.5 text-[var(--amber)]" />
           <span>顺延明天</span>
         </button>
+      </div>
+
+      {/* Quick reschedule pills (instant cross-week / cross-month move) */}
+      <div className="space-y-1 px-1">
+        <div className="text-[11px] font-medium text-[var(--ink-muted)]">快捷改期</div>
+        <div className="grid grid-cols-4 gap-1">
+          {quickDates.map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              title={`改期至 ${formatChineseDate(q.target, true)}`}
+              onClick={() => rescheduleTo(q.target, q.label)}
+              className="rounded-lg bg-[var(--bg-subtle)] py-1 text-[11px] font-medium text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] transition cursor-pointer"
+            >
+              {q.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <hr className="border-[var(--border-warm)]" />
